@@ -266,38 +266,52 @@
   </div>
 
   <script>
-    const VER = 'v43';
+    const VER = 'v44';
     let currentAudio = null;
     let currentCardEl = null;
 
     const GROUPS = [
       {
         id: 'b_k',
-        name: '竹兰（黑方·国王）🆕 已换动画中文原配！',
+        name: '竹兰（黑方·国王）🆕 录音棚纯净御姐语气词（零背景音乐！）',
         avatar: 'assets/b_k.png',
         team: 'black',
-        note: '已把原来突兀的日语换成《宝可梦·钻石与珍珠》国语动画中冠军竹兰本人的优雅中文原声：',
-        oldClip: { label: '原日语版（对比）', url: 'sounds/sfx/cynthia_1.mp3', vol: 0.78 },
+        note: '来自《宝可梦大师》官方录音棚无伴奏干音（CV 园崎未惠）：完全不说话、100% 零背景音乐、全是优雅飒爽的高冷御姐语气词！',
+        oldClip: { label: '旧中文说话版（对比）', url: 'sounds/audition/cynthia_cn_1.mp3', vol: 0.78 },
         clips: [
-          { id: 'cynthia_cn_3', label: '① 动画国语：「请你先攻吧。」⭐（已启用）', dur: '1.2s', desc: '干脆温柔，黑方后手竹兰说“请你先攻”绝配下棋！', url: 'sounds/audition/cynthia_cn_3.mp3', vol: 0.86, rec: true },
-          { id: 'cynthia_cn_4', label: '② 动画国语：「原来如此。」⭐（已启用）', dur: '1.2s', desc: '1.2 秒淡定优雅短句，零杂音，冠军气场拉满', url: 'sounds/audition/cynthia_cn_4.mp3', vol: 0.86, rec: true },
-          { id: 'cynthia_cn_2', label: '③ 动画国语：「那么，我们就开始吧！」⭐（已启用）', dur: '2.3s', desc: '从容优雅，特别有冠军对战仪式感', url: 'sounds/audition/cynthia_cn_2.mp3', vol: 0.84, rec: true },
-          { id: 'cynthia_cn_1', label: '④ 动画国语：「可以啊，我就接受你的挑战吧。」⭐（已启用）', dur: '3.0s', desc: '经典神奥冠军名台词，温柔又霸气', url: 'sounds/audition/cynthia_cn_1.mp3', vol: 0.84, rec: true }
+          { id: 'cynthia_yujie_1', label: '① 优雅御姐轻笑：「呵呵~」⭐（已启用）', dur: '1.0s', desc: '零背景音乐纯人声，淡定自信的冠军轻笑', url: 'sounds/audition/cynthia_yujie_1.mp3', vol: 0.82, rec: true },
+          { id: 'cynthia_yujie_2', label: '② 慵懒御姐轻哼：「嗯哼哼~」⭐（已启用）', dur: '1.2s', desc: '零背景音乐纯人声，高雅迷人的从容轻哼', url: 'sounds/audition/cynthia_yujie_2.mp3', vol: 0.82, rec: true },
+          { id: 'cynthia_yujie_3', label: '③ 飒爽御姐发力：「哈！」⭐（已启用）', dur: '0.7s', desc: '零背景音乐纯人声，干脆帅气的一声御姐短音', url: 'sounds/audition/cynthia_yujie_3.mp3', vol: 0.80, rec: true },
+          { id: 'cynthia_yujie_4', label: '④ 沉稳御姐低吟：「嗯——」⭐（已启用）', dur: '1.2s', desc: '零背景音乐纯人声，下棋思考般的优雅沉吟', url: 'sounds/audition/cynthia_yujie_4.mp3', vol: 0.82, rec: true },
+          { id: 'cynthia_yujie_5', label: '⑤ 备选御姐爽朗笑：「呵…哈哈~」', dur: '1.3s', desc: '零背景音乐纯人声，舒展优雅的轻笑', url: 'sounds/audition/cynthia_yujie_5.mp3', vol: 0.80, rec: false },
+          { id: 'cynthia_yujie_6', label: '⑥ 备选御姐轻叹：「呼…」', dur: '0.9s', desc: '零背景音乐纯人声，淡定气场轻呼', url: 'sounds/audition/cynthia_yujie_6.mp3', vol: 0.80, rec: false }
+        ]
+      },
+      {
+        id: 'b_r',
+        name: '烈咬陆鲨（黑方·战车）🆕 帅气酷酷马赫龙鲨音（零背景音乐！）',
+        avatar: 'assets/b_r.png',
+        team: 'black',
+        note: '把原来的吵闹尖啸与小铃铛全换成低沉丝滑、绝不刺耳的帅气酷炫龙鲨音（100% 零背景音乐）：',
+        oldClip: { label: '最早刺耳尖叫版（对比）', url: 'sounds/sfx/garchomp_roar.mp3', vol: 0.65 },
+        clips: [
+          { id: 'garchomp_cool_1', label: '① 合成马赫龙鲨：音速破风+低沉龙吟 ⭐（已启用）', dur: '1.2s', desc: '超音速战机破空感融合低沉霸气龙吟，超帅不刺耳', url: 'sounds/audition/garchomp_cool_1.mp3', vol: 0.78, rec: true },
+          { id: 'garchomp_cool_2', label: '② 影院低音龙啸：丝滑霸气短吼 ⭐（已启用）', dur: '1.4s', desc: '去掉全部刺耳高频，只留酷酷的电影级低沉龙鲨声', url: 'sounds/audition/garchomp_cool_2.mp3', vol: 0.76, rec: true },
+          { id: 'garchomp_cool_3', label: '③ 高冷干脆龙鲨：利落短沉吼 ⭐（已启用）', dur: '1.4s', desc: '沉稳帅气、短促有力的霸气陆鲨原声', url: 'sounds/audition/garchomp_cool_3.mp3', vol: 0.76, rec: true },
+          { id: 'garchomp_synth_jet', label: '④ 备选纯合成：超音速隐形战机掠空', dur: '1.0s', desc: '零吼叫纯帅气马赫飞行破空声，极简高级', url: 'sounds/audition/garchomp_synth_jet.mp3', vol: 0.76, rec: false }
         ]
       },
       {
         id: 'w_n',
-        name: '甲贺忍蛙（白方·小马）🆕 已换动画原声冷酷短音！',
+        name: '甲贺忍蛙（白方·小马）✅ 零背景音乐·高冷动画短音！',
         avatar: 'assets/w_n.png',
         team: 'white',
-        note: '已从《宝可梦旅途》第 108 集纯净森林篇精选了 4 条真正的动画原声冷酷短音（高冷忍者感、零摇滚吵闹）：',
+        note: '已删掉刚才带背景音乐的第 4 条，只留 3 条 100% 零背景音乐的纯高冷动画原声短音：',
         oldClip: { label: '最早刺耳电音版（对比）', url: 'sounds/sfx/greninja_1.mp3', vol: 0.72 },
         clips: [
-          { id: 'greninja_cool_1', label: '① 动画原声：Kouga...（极净高冷）⭐（已启用）', dur: '1.1s', desc: '完全无背景音乐的纯寂静高冷忍蛙短音，超帅', url: 'sounds/audition/greninja_cool_1.mp3', vol: 0.84, rec: true },
-          { id: 'greninja_cool_2', label: '② 动画原声：Kouga!（冷酷应战）⭐（已启用）', dur: '1.1s', desc: '带一丝轻柔疾风声的高冷短音，干脆利落', url: 'sounds/audition/greninja_cool_2.mp3', vol: 0.84, rec: true },
-          { id: 'greninja_cool_3', label: '③ 动画原声：Ku!（0.7秒极短高冷）⭐（已启用）', dur: '0.7s', desc: '0.7 秒冷酷轻哼，忍者范十足', url: 'sounds/audition/greninja_cool_3.mp3', vol: 0.84, rec: true },
-          { id: 'greninja_cool_4', label: '④ 动画原声：Kou...（低沉沉稳）⭐（已启用）', dur: '1.1s', desc: '沉稳低调的单音节冷酷原声', url: 'sounds/audition/greninja_cool_4.mp3', vol: 0.82, rec: true },
-          { id: 'greninja_cute_1', label: '⑤ 备选反差萌：软萌小雨蛙「哔~！」', dur: '0.86s', desc: '刚才试过的小青蛙奶音，保留作备选对比', url: 'sounds/audition/greninja_cute_1.mp3', vol: 0.76, rec: false }
+          { id: 'greninja_cool_1', label: '① 动画原声：Kouga...（极净高冷）⭐（已启用）', dur: '1.1s', desc: '100% 零背景音乐的纯寂静高冷忍蛙短音，超帅', url: 'sounds/audition/greninja_cool_1.mp3', vol: 0.84, rec: true },
+          { id: 'greninja_cool_2', label: '② 动画原声：Kouga!（冷酷应战）⭐（已启用）', dur: '1.1s', desc: '零背景音乐，带一丝忍者疾风声的干脆短音', url: 'sounds/audition/greninja_cool_2.mp3', vol: 0.84, rec: true },
+          { id: 'greninja_cool_3', label: '③ 动画原声：Ku!（0.7秒极短高冷）⭐（已启用）', dur: '0.7s', desc: '零背景音乐，0.7 秒冷酷轻哼，忍者范十足', url: 'sounds/audition/greninja_cool_3.mp3', vol: 0.84, rec: true }
         ]
       },
       {
@@ -360,19 +374,6 @@
           { id: 'wob_sonansu_cn_3', label: '③ 中文动画：索~纳~斯！⭐', dur: '1.2s', desc: '俏皮上扬尾音，特别可爱搞笑', url: 'sounds/audition/wob_sonansu_cn_3.mp3', vol: 0.80, rec: true },
           { id: 'wob_sonansu_cn_4', label: '④ 中文动画：索——纳斯！', dur: '1.9s', desc: '经典拖长音搞笑登场版', url: 'sounds/audition/wob_sonansu_cn_4.mp3', vol: 0.78, rec: false },
           { id: 'wob_sonansu_jp_1', label: '⑤ 日版原声：ソーーナンス！', dur: '1.8s', desc: '上田祐司经典日版原声', url: 'sounds/audition/wob_sonansu_jp_1.mp3', vol: 0.76, rec: false }
-        ]
-      },
-      {
-        id: 'b_r',
-        name: '烈咬陆鲨（黑方·战车）',
-        avatar: 'assets/b_r.png',
-        team: 'black',
-        note: '刚刚已删掉吵闹怪兽大吼，这里再给你 4 个温柔/反差萌方案一起试听挑：',
-        clips: [
-          { id: 'garchomp_chime', label: '① 轻柔小铃铛（当前 v34）⭐', dur: '0.7s', desc: '叮~ 清脆柔和不吵耳', url: 'sounds/sfx/ui_ding.mp3', vol: 0.45, maxMs: 700, rec: true },
-          { id: 'gible_cute_1', label: '② 圆陆鲨小奶吼：啊呜~', dur: '0.85s', desc: '中文动画幼年圆陆鲨的呆萌“啊呜~”，反差萌！', url: 'sounds/audition/gible_cute_1.mp3', vol: 0.74, rec: false },
-          { id: 'garchomp_pichu', label: '③ 反差萌小奶音：皮丘~', dur: '1.1s', desc: '大鲨鱼发出超软小奶音，5岁宝宝可能会笑翻', url: 'sounds/sfx/pichu_1.mp3', vol: 0.65, rec: false },
-          { id: 'garchomp_silent', label: '④ 完全静音（不发音）', dur: '0s', desc: '点击和走棋时不出声，安静最舒服', url: '', vol: 0, rec: false }
         ]
       }
     ];

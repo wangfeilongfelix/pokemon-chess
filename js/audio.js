@@ -7,21 +7,21 @@
  *   w_p (伊布):   4 random real Aoi Yuki Japanese cries!
  *   w_r (小火龙): charmander_cute_1..3.mp3 (3 short cute Chinese/Japanese anime cries!)
  *   w_b (妙蛙种子): bulbasaur_cute_1..2.mp3 (2 short cute anime "达内达内!" cries!)
- *   w_n (甲贺忍蛙): greninja_cool_1..4.mp3 (4 authentic cool aloof short anime Greninja cries, zero rock BGM!)
+ *   w_n (甲贺忍蛙): greninja_cool_1..3.mp3 (3 zero-BGM cool aloof short anime Greninja cries!)
  *   w_k (小智):   ash_cn_1..4.mp3 (official Mandarin VA 汪世玮 studio dry-mic Chinese voice lines!)
  *
  * Black Team (竹兰队):
  *   b_q (梦幻):     4 random real Japanese Mew cries!
- *   b_r (烈咬陆鲨): gentle cute chime (ui_ding.mp3, replaced loud roar per parent feedback)
+ *   b_r (烈咬陆鲨): garchomp_cool_1..3.mp3 (3 sleek cool deep dragon-shark / mach-jet sounds, zero harsh noise & zero BGM!)
  *   b_b (果然翁):   wobbuffet_sonansu_1..3.mp3 (3 classic Chinese anime "索纳斯!" cries!)
  *   b_n (谜拟Q):    mimikyu_1.mp3
  *   b_p (可达鸭):   psyduck_1.mp3
- *   b_k (竹兰):     cynthia_cn_1..4.mp3 (official Mandarin anime Cynthia / 竹兰 graceful voice lines!)
+ *   b_k (竹兰):     cynthia_yujie_1..4.mp3 (4 zero-BGM studio dry-mic Pokémon Masters EX Cynthia 御姐 interjections!)
  */
 (function (root) {
   'use strict';
 
-  const VER = 'v43';
+  const VER = 'v44';
   let audioCtx = null;
   let soundEnabled = true;
   let unlocked = false;
@@ -63,13 +63,12 @@
       { url: `sounds/sfx/greninja_cool_1.mp3?${VER}`, volume: 0.84 },
       { url: `sounds/sfx/greninja_cool_2.mp3?${VER}`, volume: 0.84 },
       { url: `sounds/sfx/greninja_cool_3.mp3?${VER}`, volume: 0.84 },
-      { url: `sounds/sfx/greninja_cool_4.mp3?${VER}`, volume: 0.82 },
     ],
     b_k: [
-      { url: `sounds/sfx/cynthia_cn_1.mp3?${VER}`, volume: 0.84 },
-      { url: `sounds/sfx/cynthia_cn_2.mp3?${VER}`, volume: 0.84 },
-      { url: `sounds/sfx/cynthia_cn_3.mp3?${VER}`, volume: 0.86 },
-      { url: `sounds/sfx/cynthia_cn_4.mp3?${VER}`, volume: 0.86 },
+      { url: `sounds/sfx/cynthia_yujie_1.mp3?${VER}`, volume: 0.82 },
+      { url: `sounds/sfx/cynthia_yujie_2.mp3?${VER}`, volume: 0.82 },
+      { url: `sounds/sfx/cynthia_yujie_3.mp3?${VER}`, volume: 0.80 },
+      { url: `sounds/sfx/cynthia_yujie_4.mp3?${VER}`, volume: 0.82 },
     ],
     b_q: [
       { url: `sounds/sfx/mew_1.mp3?${VER}`, volume: 0.92 },
@@ -78,7 +77,9 @@
       { url: `sounds/sfx/mew_4.mp3?${VER}`, volume: 0.92 },
     ],
     b_r: [
-      { url: `sounds/sfx/ui_ding.mp3?${VER}`, volume: 0.45, maxMs: 700 },
+      { url: `sounds/sfx/garchomp_cool_1.mp3?${VER}`, volume: 0.78 },
+      { url: `sounds/sfx/garchomp_cool_2.mp3?${VER}`, volume: 0.76 },
+      { url: `sounds/sfx/garchomp_cool_3.mp3?${VER}`, volume: 0.76 },
     ],
     b_b: [
       { url: `sounds/sfx/wobbuffet_sonansu_1.mp3?${VER}`, volume: 0.80 },
