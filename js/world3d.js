@@ -14,6 +14,33 @@
 
   const SCENES = [
     {
+      id: 'focus',
+      name: '护眼素雅',
+      icon: '🍃',
+      defaultWeather: 'sunny',
+      skyTop: '#a6b5a2',
+      skyMid: '#b9c6b5',
+      skyBot: '#c4cfc0',
+      fogColor: 0xbfcab9,
+      fogDensity: 0.008,
+      hemiSky: 0xfffdf8,
+      hemiGround: 0x9aa696,
+      hemiInt: 0.68,
+      sunColor: 0xfffaf0,
+      sunInt: 0.78,
+      rimColor: 0xdbeafe,
+      rimInt: 0.36,
+      tileLight: ['#ece5d4', '#e2d9c5'],
+      tileDark: ['#72946e', '#658761'],
+      sideLight: 0xc9c0ae,
+      sideDark: 0x4d694b,
+      rimColors: ['#856b52', '#6f5741', '#594432'],
+      basePlinth: 0x3b2f25,
+      grout: 0x4b5c49,
+      tileRoughness: 0.86,
+      bumpScale: 0.005,
+    },
+    {
       id: 'meadow',
       name: '草地',
       icon: '🌿',
@@ -161,7 +188,7 @@
   let scene = null;
   let refs = null;
 
-  let currentSceneId = 'meadow';
+  let currentSceneId = 'focus';
   let currentWeatherId = 'sunny';
 
   let worldGroup = null;
@@ -236,6 +263,26 @@
 
     bctx.fillStyle = '#909090';
     bctx.fillRect(0, 0, size, size);
+
+    if (sceneId === 'focus') {
+      // Calm, ultra-clean matte tournament chess square (zero glare, zero busy cracks or foliage!)
+      ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(92, 82, 68, 0.10)';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(4, 4, size - 8, size - 8);
+      for (let i = 0; i < 42; i++) {
+        const y = (i / 42) * size;
+        ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.025)' : 'rgba(92, 76, 52, 0.025)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(size, y);
+        ctx.stroke();
+      }
+      const map = new THREE.CanvasTexture(colCanvas);
+      map.encoding = THREE.sRGBEncoding;
+      const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+      return { map, bumpMap };
+    }
 
     if (!isDark) {
       // Hand-painted weathered village flagstones / pavers!
@@ -1235,7 +1282,21 @@
     }
 
     // 3. Build rich Fire-Emblem-style Painterly Village / Nature Props per scene!
-    if (sceneId === 'meadow') {
+    if (sceneId === 'focus') {
+      // Calm low-glare matte sage-parchment tabletop backdrop — zero harsh white glare or distractions!
+      const tabletop = new THREE.Mesh(
+        new THREE.CircleGeometry(42, 48),
+        new THREE.MeshStandardMaterial({
+          color: 0x8b9a87,
+          roughness: 0.96,
+          metalness: 0.0,
+        })
+      );
+      tabletop.rotation.x = -Math.PI / 2;
+      tabletop.position.y = -0.46;
+      tabletop.receiveShadow = true;
+      worldGroup.add(tabletop);
+    } else if (sceneId === 'meadow') {
       const ground = new THREE.Mesh(
         new THREE.CircleGeometry(38, 42),
         new THREE.MeshStandardMaterial({
@@ -1540,6 +1601,8 @@
         });
       }
     } else {
+      // Keep eye-care Focus scene 100% still with zero floating dust motes
+      if (currentSceneId === 'focus') return;
       const count = 38;
       const positions = new Float32Array(count * 3);
       for (let i = 0; i < count; i++) {

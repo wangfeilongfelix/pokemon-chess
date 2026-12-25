@@ -49,9 +49,9 @@
   // ==================== APP STATE ====================
   const app = {
     view: 'home', // 'home' | 'puzzle' | 'endgame' | 'opening' | 'free' | 'battle'
-    theme: 'pokemon',
+    theme: 'classic', // 'classic' | 'sculpt' | 'pokemon'
     boardMode: '3d', // '3d' | 'top3d' | '2d'
-    scene3d: 'meadow', // 'meadow' | 'snow' | 'rain' | 'beach' | 'prairie'
+    scene3d: 'focus', // 'focus' | 'meadow' | 'snow' | 'rain' | 'beach' | 'prairie'
     weather3d: 'sunny', // 'sunny' | 'wind' | 'rain' | 'snow'
     board3DReady: false,
     progress: loadProgress(),
@@ -121,6 +121,8 @@
   function loadProgress() {
     try {
       const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+      const migrated = !!raw.focusV36Migrated;
+      const validTheme = (raw.theme === 'classic' || raw.theme === 'sculpt' || raw.theme === 'pokemon') ? raw.theme : 'classic';
       return {
         solved: raw.solved || {},
         battleWins: raw.battleWins || 0,
@@ -129,10 +131,11 @@
         bonusStars: raw.bonusStars || 0,
         checkins: Array.isArray(raw.checkins) ? raw.checkins : [], // ['YYYY-MM-DD', ...]
         dailyLog: raw.dailyLog || {}, // { 'YYYY-MM-DD': { puzzles, endgame, battleMoves, claimed } }
-        theme: raw.theme || 'pokemon',
+        focusV36Migrated: true,
+        theme: migrated ? validTheme : 'classic',
         boardMode: raw.boardMode || '3d',
-        scene3d: raw.scene3d || 'meadow',
-        weather3d: raw.weather3d || 'sunny',
+        scene3d: migrated ? (raw.scene3d || 'focus') : 'focus',
+        weather3d: migrated ? (raw.weather3d || 'sunny') : 'sunny',
         battlePlayerColor: raw.battlePlayerColor === 'b' ? 'b' : 'w',
         battleDifficulty: /^lv[1-5]$/.test(raw.battleDifficulty || '') ? raw.battleDifficulty : 'lv1',
       };
@@ -145,9 +148,10 @@
         bonusStars: 0,
         checkins: [],
         dailyLog: {},
-        theme: 'pokemon',
+        focusV36Migrated: true,
+        theme: 'classic',
         boardMode: '3d',
-        scene3d: 'meadow',
+        scene3d: 'focus',
         weather3d: 'sunny',
         battlePlayerColor: 'w',
         battleDifficulty: 'lv1',
@@ -157,6 +161,7 @@
 
   function saveProgress() {
     try {
+      app.progress.focusV36Migrated = true;
       app.progress.theme = app.theme;
       app.progress.boardMode = app.boardMode;
       app.progress.scene3d = app.scene3d;
@@ -165,6 +170,11 @@
       app.progress.battleDifficulty = app.battleDifficulty;
       localStorage.setItem(STORAGE_KEY, JSON.stringify(app.progress));
     } catch (_) {}
+  }
+
+  function playPieceVoiceForTheme(color, type) {
+    if (app.theme === 'pokemon') A.playPokemonVoice(color, type);
+    else if (app.theme === 'sculpt') A.playPokemonVoice('w', type);
   }
 
   function is3DMode() {
@@ -411,9 +421,11 @@
 
   // ==================== INITIALIZATION ====================
   function init() {
-    app.theme = app.progress.theme || 'pokemon';
+    app.theme = (app.progress.theme === 'classic' || app.progress.theme === 'sculpt' || app.progress.theme === 'pokemon')
+      ? app.progress.theme
+      : 'classic';
     app.boardMode = app.progress.boardMode || '3d';
-    app.scene3d = app.progress.scene3d || 'meadow';
+    app.scene3d = app.progress.scene3d || 'focus';
     app.weather3d = app.progress.weather3d || 'sunny';
     app.battlePlayerColor = app.progress.battlePlayerColor === 'b' ? 'b' : 'w';
     app.battleDifficulty = app.progress.battleDifficulty || 'lv1';
@@ -448,8 +460,28 @@
     applyBoardMode(app.boardMode, false);
     updateWorldFxBar();
     updateTopBar();
+    saveProgress();
     renderHome();
     showView('home');
+  }
+
+  function applyPieceTheme(nextTheme, autoSyncScene = true) {
+    if (nextTheme !== 'classic' && nextTheme !== 'sculpt' && nextTheme !== 'pokemon') return;
+    app.theme = nextTheme;
+    if (autoSyncScene && app.board3DReady && B3D) {
+      if ((nextTheme === 'classic' || nextTheme === 'sculpt') && app.scene3d !== 'focus') {
+        app.scene3d = 'focus';
+        app.weather3d = B3D.setScene('focus', true);
+      } else if (nextTheme === 'pokemon' && app.scene3d === 'focus') {
+        app.scene3d = 'meadow';
+        app.weather3d = B3D.setScene('meadow', true);
+      }
+      updateWorldFxBar();
+    }
+    saveProgress();
+    updateTopBar();
+    renderHome();
+    if (app.view !== 'home') renderBoard();
   }
 
   function updateWorldFxBar() {
@@ -526,11 +558,16 @@
 
     el.btnTheme.addEventListener('click', () => {
       A.playSelect();
-      app.theme = app.theme === 'pokemon' ? 'classic' : 'pokemon';
-      saveProgress();
-      updateTopBar();
-      renderHome();
-      if (app.view !== 'home') renderBoard();
+      const order = ['classic', 'sculpt', 'pokemon'];
+      const next = order[(order.indexOf(app.theme) + 1) % order.length];
+      applyPieceTheme(next, true);
+    });
+
+    document.querySelectorAll('.theme-mode-btn[data-piece-theme]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        A.playSelect();
+        applyPieceTheme(btn.getAttribute('data-piece-theme'), true);
+      });
     });
 
     el.btnSound.addEventListener('click', () => {
@@ -855,8 +892,16 @@
   function updateTopBar() {
     el.starCount.textContent = String(getTotalStars());
     el.topStreakLabel.textContent = `连签 ${getStreakDays()} 天`;
-    el.themeIcon.textContent = app.theme === 'pokemon' ? '⚡' : '♟️';
-    el.themeLabel.textContent = app.theme === 'pokemon' ? '精灵棋子' : '经典棋子';
+    const themeMeta = app.theme === 'classic'
+      ? { icon: '♟️', label: '经典专注' }
+      : app.theme === 'sculpt'
+        ? { icon: '🤍', label: '白黑精灵' }
+        : { icon: '🌈', label: '彩色乐园' };
+    el.themeIcon.textContent = themeMeta.icon;
+    el.themeLabel.textContent = themeMeta.label;
+    document.querySelectorAll('.theme-mode-btn[data-piece-theme]').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-piece-theme') === app.theme);
+    });
     el.btnSound.classList.toggle('muted', !A.isSoundEnabled());
     el.btnHome.classList.toggle('hidden', app.view === 'home');
   }
@@ -1192,7 +1237,7 @@
       const item = document.createElement('button');
       item.className = 'squad-item';
       item.innerHTML = `
-        <div class="squad-item-svg">${P.getPieceSVG('w', t, app.theme)}</div>
+        <div class="squad-item-svg">${P.getPieceSVG('w', t, 'pokemon')}</div>
         <div class="squad-item-name">${info.short}</div>
         <div class="squad-item-role">${info.role}</div>
       `;
@@ -1206,7 +1251,12 @@
   // ==================== CAPTURE SKILL VISUAL + SOUND FX ====================
   function triggerCaptureSkillFX(move) {
     const piece = move.piece;
-    const skill = A.playCaptureSkill(piece.color, piece.type);
+    if (app.theme === 'classic') {
+      A.playCapture();
+      return { name: '吃子', emoji: '♟️', color: '#40916c' };
+    }
+    const skillColorSide = app.theme === 'sculpt' ? 'w' : piece.color;
+    const skill = A.playCaptureSkill(skillColorSide, piece.type);
     const pShort = P.getPokemonShort(piece.color, piece.type, app.theme);
 
     if (!el.skillFxLayer) return skill;
@@ -2178,10 +2228,10 @@
         triggerCaptureSkillFX(aiMove);
       } else {
         A.playMove();
-        if (app.theme === 'pokemon') {
+        if (app.theme === 'pokemon' || app.theme === 'sculpt') {
           setTimeout(() => {
             if (sessionId === app.battleSessionId && app.view === 'battle') {
-              A.playPokemonVoice(aiMove.piece.color, aiMove.piece.type);
+              playPieceVoiceForTheme(aiMove.piece.color, aiMove.piece.type);
             }
           }, 120);
         }
@@ -2265,7 +2315,7 @@
     const rawMoves = E.getLegalMovesFrom(app.state, r, c);
     app.legalTargets = rawMoves.filter((m) => !m.promotion || m.promotion === 'q');
     if (playAudio) {
-      if (app.theme === 'pokemon') A.playPokemonVoice(piece.color, piece.type);
+      if (app.theme === 'pokemon' || app.theme === 'sculpt') playPieceVoiceForTheme(piece.color, piece.type);
       else A.playSelect();
     }
     return true;
@@ -2301,7 +2351,7 @@
     const name = P.getPokemonName(oppColor, piece.type, app.theme);
     const info = P.POKEMON_INFO[oppColor][piece.type];
     setCoach(`紫色亮起来的格子是【${name}】能走到的地方喔！${info.moveTip}`, '👀 精灵透视眼');
-    if (app.theme === 'pokemon') A.playPokemonVoice(oppColor, piece.type);
+    if (app.theme === 'pokemon' || app.theme === 'sculpt') playPieceVoiceForTheme(oppColor, piece.type);
     else A.playSelect();
     renderBoard();
   }
@@ -2480,10 +2530,10 @@
       if (mv.captured) triggerCaptureSkillFX(mv);
       else {
         A.playMove();
-        if (app.theme === 'pokemon') {
+        if (app.theme === 'pokemon' || app.theme === 'sculpt') {
           setTimeout(() => {
             if (sessionId === app.openingSessionId && app.view === 'opening') {
-              A.playPokemonVoice(mv.piece.color, mv.piece.type);
+              playPieceVoiceForTheme(mv.piece.color, mv.piece.type);
             }
           }, 120);
         }
@@ -2725,9 +2775,9 @@
       triggerCaptureSkillFX(move);
     } else {
       A.playMove();
-      if (app.theme === 'pokemon') {
+      if (app.theme === 'pokemon' || app.theme === 'sculpt') {
         setTimeout(() => {
-          if (app.view === 'free') A.playPokemonVoice(move.piece.color, move.piece.type);
+          if (app.view === 'free') playPieceVoiceForTheme(move.piece.color, move.piece.type);
         }, 100);
       }
     }

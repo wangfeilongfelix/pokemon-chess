@@ -5,15 +5,15 @@
  * White Team (小智队):
  *   w_q (皮卡丘): 5 random real Otani Ikue Japanese cries + real Thunderbolt skill!
  *   w_p (伊布):   4 random real Aoi Yuki Japanese cries!
- *   w_r (小火龙): charmander_1.mp3
- *   w_b (妙蛙种子): bulbasaur_1.mp3
+ *   w_r (小火龙): charmander_cute_1..3.mp3 (3 short cute Chinese/Japanese anime cries!)
+ *   w_b (妙蛙种子): bulbasaur_cute_1..2.mp3 (2 short cute anime "达内达内!" cries!)
  *   w_n (甲贺忍蛙): greninja_1.mp3
  *   w_k (小智):   clean bright hero chime + pokeball capture pop!
  *
  * Black Team (竹兰队):
  *   b_q (梦幻):     4 random real Japanese Mew cries!
  *   b_r (烈咬陆鲨): gentle cute chime (ui_ding.mp3, replaced loud roar per parent feedback)
- *   b_b (果然翁):   wobbuffet_1.mp3
+ *   b_b (果然翁):   wobbuffet_sonansu_1..3.mp3 (3 classic Chinese anime "索纳斯!" cries!)
  *   b_n (谜拟Q):    mimikyu_1.mp3
  *   b_p (可达鸭):   psyduck_1.mp3
  *   b_k (竹兰):     clean graceful champion chime!
@@ -21,7 +21,7 @@
 (function (root) {
   'use strict';
 
-  const VER = 'v34';
+  const VER = 'v36';
   let audioCtx = null;
   let soundEnabled = true;
   let unlocked = false;
@@ -50,10 +50,13 @@
       { url: `sounds/sfx/eevee_4.mp3?${VER}`, volume: 0.88, maxMs: 3200 },
     ],
     w_r: [
-      { url: `sounds/sfx/charmander_1.mp3?${VER}`, volume: 0.85, maxMs: 2400 },
+      { url: `sounds/sfx/charmander_cute_1.mp3?${VER}`, volume: 0.78 },
+      { url: `sounds/sfx/charmander_cute_2.mp3?${VER}`, volume: 0.78 },
+      { url: `sounds/sfx/charmander_cute_3.mp3?${VER}`, volume: 0.78 },
     ],
     w_b: [
-      { url: `sounds/sfx/bulbasaur_1.mp3?${VER}`, volume: 0.86 },
+      { url: `sounds/sfx/bulbasaur_cute_1.mp3?${VER}`, volume: 0.80 },
+      { url: `sounds/sfx/bulbasaur_cute_2.mp3?${VER}`, volume: 0.80 },
     ],
     w_n: [
       { url: `sounds/sfx/greninja_1.mp3?${VER}`, volume: 0.85 },
@@ -72,7 +75,9 @@
       { url: `sounds/sfx/ui_ding.mp3?${VER}`, volume: 0.45, maxMs: 700 },
     ],
     b_b: [
-      { url: `sounds/sfx/wobbuffet_1.mp3?${VER}`, volume: 0.86 },
+      { url: `sounds/sfx/wobbuffet_sonansu_1.mp3?${VER}`, volume: 0.80 },
+      { url: `sounds/sfx/wobbuffet_sonansu_2.mp3?${VER}`, volume: 0.80 },
+      { url: `sounds/sfx/wobbuffet_sonansu_3.mp3?${VER}`, volume: 0.80 },
     ],
     b_n: [
       { url: `sounds/sfx/mimikyu_1.mp3?${VER}`, volume: 0.78 },

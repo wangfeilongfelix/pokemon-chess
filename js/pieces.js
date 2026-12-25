@@ -20,7 +20,7 @@
 (function (root) {
   'use strict';
 
-  const ASSET_VER = 'v8';
+  const ASSET_VER = 'v36';
 
   const POKEMON_INFO = {
     w: {
@@ -42,6 +42,21 @@
   };
 
   const ROLE_SYMBOLS = { k: '♔', q: '♕', r: '♖', b: '♗', n: '♘', p: '♙' };
+
+  function sculptTokenHTML(color, type) {
+    const canonicalKey = `w_${type}`;
+    const info = POKEMON_INFO.w[type];
+    const isTrainer = type === 'k';
+    const imgClass = isTrainer ? 'poke-img poke-img-trainer' : 'poke-img';
+    const sideLabel = color === 'w' ? '白玉' : '黑曜';
+    return `
+      <div class="poke-token poke-token-sculpt poke-token-sculpt-${color}" aria-label="${sideLabel}${info.role}">
+        <div class="poke-medallion poke-medallion-sculpt-${color}"></div>
+        <img class="${imgClass}" src="assets/${canonicalKey}.png?${ASSET_VER}" alt="${sideLabel}${info.role}" draggable="false" />
+        <span class="poke-role-badge poke-role-sculpt-${color}">${ROLE_SYMBOLS[type]}</span>
+      </div>
+    `;
+  }
 
   function pokemonTokenHTML(color, type) {
     const key = `${color}_${type}`;
@@ -123,20 +138,25 @@
     { id: 'cynthia', name: '神奥冠军竹兰', starsNeeded: 32, emoji: '👑', bg: '#FDE68A', svgKey: 'b_k' },
   ];
 
-  function getPieceSVG(color, type, theme = 'pokemon') {
+  function getPieceSVG(color, type, theme = 'classic') {
     if (theme === 'classic') return classicSVG(color, type);
+    if (theme === 'sculpt') return sculptTokenHTML(color, type);
     return pokemonTokenHTML(color, type);
   }
 
-  function getPokemonName(color, type, theme = 'pokemon') {
+  function getPokemonName(color, type, theme = 'classic') {
     if (theme === 'classic') {
       return (color === 'w' ? '白方' : '黑方') + POKEMON_INFO[color][type].role;
+    }
+    if (theme === 'sculpt') {
+      return (color === 'w' ? '白方' : '黑方') + POKEMON_INFO.w[type].name;
     }
     return POKEMON_INFO[color][type].name;
   }
 
-  function getPokemonShort(color, type, theme = 'pokemon') {
+  function getPokemonShort(color, type, theme = 'classic') {
     if (theme === 'classic') return POKEMON_INFO[color][type].role;
+    if (theme === 'sculpt') return (color === 'w' ? '白' : '黑') + POKEMON_INFO.w[type].role;
     return POKEMON_INFO[color][type].short;
   }
 

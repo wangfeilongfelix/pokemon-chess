@@ -90,6 +90,7 @@
   // entry: { group, modelRoot, hitMesh, color, type, theme, r, c, anim, phase, wobbleEnd, dangerSprite, mixer, floatY, isPlaceholder, baseYaw }
   let activePieces = new Map();
   let lastRenderedMoveKey = null;
+  let lastRenderedTheme = null;
   let lastSnapshot = null;
 
   // GLB template cache: key ("w_q", etc.) -> { scene, animations, scale, offsetX, offsetY, offsetZ }
@@ -593,8 +594,8 @@
    * using exact vector silhouettes (never breaks across iPad Safari / Windows fonts!) so every
    * Pokémon's chess role is 100% readable at a single glance even when its body covers the tile center.
    */
-  function getCornerRoleBadgeMaterial(color, type) {
-    const key = `${color}_${type}`;
+  function getCornerRoleBadgeMaterial(color, type, monoStyle = false) {
+    const key = `${color}_${type}${monoStyle ? '_m' : ''}`;
     if (cornerBadgeMatCache.has(key)) return cornerBadgeMatCache.get(key);
 
     const canvas = document.createElement('canvas');
@@ -605,20 +606,30 @@
 
     const isWhite = color === 'w';
 
-    // 1. Crisp circular coin badge with soft drop shadow & metallic gold / amethyst rim
+    // 1. Crisp circular coin badge with soft drop shadow & metallic gold / silver / amethyst rim
     ctx.save();
-    ctx.shadowColor = 'rgba(25, 15, 45, 0.42)';
+    ctx.shadowColor = 'rgba(20, 20, 35, 0.42)';
     ctx.shadowBlur = 10;
     ctx.shadowOffsetY = 4;
     const bgGrad = ctx.createRadialGradient(62, 54, 10, 80, 80, 68);
-    if (isWhite) {
+    if (monoStyle) {
+      if (isWhite) {
+        bgGrad.addColorStop(0, '#ffffff');
+        bgGrad.addColorStop(0.75, '#f6f2e8');
+        bgGrad.addColorStop(1, '#e2dac8');
+      } else {
+        bgGrad.addColorStop(0, '#333b4d');
+        bgGrad.addColorStop(0.72, '#1f2431');
+        bgGrad.addColorStop(1, '#121620');
+      }
+    } else if (isWhite) {
       bgGrad.addColorStop(0, '#ffffff');
       bgGrad.addColorStop(0.68, '#fff7d6');
       bgGrad.addColorStop(1, '#ffd97d');
     } else {
-      bgGrad.addColorStop(0, '#4c1d95');
-      bgGrad.addColorStop(0.7, '#2e1065');
-      bgGrad.addColorStop(1, '#1a073d');
+      bgGrad.addColorStop(0, '#3b2466');
+      bgGrad.addColorStop(0.7, '#22153d');
+      bgGrad.addColorStop(1, '#140c26');
     }
     ctx.fillStyle = bgGrad;
     ctx.beginPath();
@@ -627,21 +638,23 @@
     ctx.restore();
 
     ctx.lineWidth = 9;
-    ctx.strokeStyle = isWhite ? '#d97706' : '#c084fc';
+    ctx.strokeStyle = monoStyle
+      ? (isWhite ? '#7c6f5b' : '#cbd5e1')
+      : (isWhite ? '#d97706' : '#c084fc');
     ctx.beginPath();
     ctx.arc(80, 78, 64, 0, Math.PI * 2);
     ctx.stroke();
 
     // Inner bright specular highlight ring
     ctx.lineWidth = 2.5;
-    ctx.strokeStyle = isWhite ? 'rgba(255, 255, 255, 0.92)' : 'rgba(243, 232, 255, 0.55)';
+    ctx.strokeStyle = isWhite ? 'rgba(255, 255, 255, 0.92)' : 'rgba(241, 245, 249, 0.55)';
     ctx.beginPath();
     ctx.arc(80, 78, 57, 0, Math.PI * 2);
     ctx.stroke();
 
     // 2. Crisp bold vector chess silhouette inside the coin (scaled cleanly from 512x512!)
-    const iconFill = isWhite ? '#451a03' : '#ffffff';
-    const iconCut = isWhite ? '#fff7d6' : '#2e1065';
+    const iconFill = isWhite ? (monoStyle ? '#1e2430' : '#451a03') : '#ffffff';
+    const iconCut = isWhite ? (monoStyle ? '#f6f2e8' : '#fff7d6') : (monoStyle ? '#1f2431' : '#22153d');
     ctx.save();
     ctx.translate(80, 78);
     const s = 0.178;
@@ -961,9 +974,14 @@
   // ==================== SHARED MATERIALS & GEOMETRIES ====================
   function buildSharedResources() {
     sharedMats.goldTrim = new THREE.MeshStandardMaterial({
-      color: 0xf4b632,
-      roughness: 0.24,
-      metalness: 0.68,
+      color: 0xd9a23b,
+      roughness: 0.26,
+      metalness: 0.62,
+    });
+    sharedMats.silverTrim = new THREE.MeshStandardMaterial({
+      color: 0xcbd5e1,
+      roughness: 0.26,
+      metalness: 0.60,
     });
     sharedMats.purpleTrim = new THREE.MeshStandardMaterial({
       color: 0xc084fc,
@@ -973,6 +991,10 @@
 
     // Ground Legends-style glowing Role Emblem Pad right under each Pokémon's feet!
     sharedGeos.battleRing = new THREE.PlaneGeometry(0.95, 0.95);
+    // High-contrast White Ivory / Deep Obsidian Chess Pedestals so team side is unmistakable in 0.1s!
+    sharedGeos.teamPlinth = new THREE.CylinderGeometry(0.385, 0.425, 0.10, 28);
+    sharedGeos.teamPlinthSlim = new THREE.CylinderGeometry(0.375, 0.41, 0.075, 28);
+    sharedGeos.teamPlinthTrim = new THREE.TorusGeometry(0.39, 0.017, 8, 28);
 
     sharedGeos.contactShadow = new THREE.PlaneGeometry(0.86, 0.86);
     sharedMats.contactShadow = new THREE.MeshBasicMaterial({
@@ -994,16 +1016,42 @@
     leafShape.quadraticCurveTo(-0.085, 0.03, 0, 0.14);
     sharedGeos.razorLeaf = new THREE.ShapeGeometry(leafShape, 8);
 
-    // Classic 3D Staunton materials
+    // Classic 3D Staunton & Dual-Tone Ivory/Obsidian Sculpture materials
     sharedMats.classicWhite = new THREE.MeshStandardMaterial({
-      color: 0xfff8ec,
-      roughness: 0.22,
-      metalness: 0.08,
+      color: 0xf2ead8,
+      roughness: 0.30,
+      metalness: 0.04,
     });
     sharedMats.classicBlack = new THREE.MeshStandardMaterial({
-      color: 0x2a3147,
-      roughness: 0.26,
-      metalness: 0.22,
+      color: 0x222836,
+      roughness: 0.28,
+      metalness: 0.16,
+      emissive: 0x0a0e18,
+      emissiveIntensity: 0.45,
+    });
+    sharedMats.sculptWhite = new THREE.MeshStandardMaterial({
+      color: 0xefe5d0,
+      roughness: 0.34,
+      metalness: 0.04,
+    });
+    sharedMats.sculptBlack = new THREE.MeshStandardMaterial({
+      color: 0x283042,
+      roughness: 0.30,
+      metalness: 0.16,
+      emissive: 0x0b101d,
+      emissiveIntensity: 0.48,
+    });
+    sharedMats.plinthWhite = new THREE.MeshStandardMaterial({
+      color: 0xf7f1e3,
+      roughness: 0.32,
+      metalness: 0.04,
+    });
+    sharedMats.plinthBlack = new THREE.MeshStandardMaterial({
+      color: 0x1d2330,
+      roughness: 0.30,
+      metalness: 0.14,
+      emissive: 0x070a12,
+      emissiveIntensity: 0.45,
     });
 
     buildClassicStauntonGeometries();
@@ -1347,7 +1395,7 @@
   function updateProceduralPokemonIdle(entry, entryKey, t, now, isSelected) {
     const rig = entry.rig;
     const ph = entry.phase;
-    const pKey = `${entry.color}_${entry.type}`;
+    const pKey = entry.theme === 'sculpt' ? `w_${entry.type}` : `${entry.color}_${entry.type}`;
 
     if (rig && pKey === 'b_q') {
       // 💖 MEW: Silky-smooth continuous curved floating ribbon tail (ZERO sharp bends/kinks!) + playful arms & curious head!
@@ -1539,13 +1587,35 @@
     };
   }
 
+  function applySculptMaterial(obj, color) {
+    const mat = color === 'w' ? sharedMats.sculptWhite : sharedMats.sculptBlack;
+    obj.traverse((node) => {
+      if (node.isMesh) {
+        if (node.geometry && !node.geometry.attributes.normal) {
+          node.geometry.computeVertexNormals();
+        }
+        node.material = mat;
+        node.castShadow = true;
+        node.receiveShadow = true;
+      }
+    });
+  }
+
   function upgradePlaceholdersForKey(key) {
     const [color, type] = key.split('_');
     for (const entry of activePieces.values()) {
-      if (entry.theme === 'pokemon' && entry.isPlaceholder && entry.color === color && entry.type === type) {
+      const matchPokemon = entry.theme === 'pokemon' && entry.isPlaceholder && entry.color === color && entry.type === type;
+      const matchSculpt = entry.theme === 'sculpt' && entry.isPlaceholder && color === 'w' && entry.type === type;
+      if (matchPokemon || matchSculpt) {
         const inst = instantiatePokemonModel(key);
         if (!inst) continue;
         if (entry.modelRoot) entry.group.remove(entry.modelRoot);
+        if (matchSculpt) {
+          applySculptMaterial(inst.wrapper, entry.color);
+          inst.wrapper.position.y = 0.10;
+        } else {
+          inst.wrapper.position.y = 0.075;
+        }
         inst.wrapper.rotation.y = entry.baseYaw;
         entry.group.add(inst.wrapper);
         entry.modelRoot = inst.wrapper;
@@ -1553,7 +1623,7 @@
         entry.mixer = inst.mixer;
         entry.rig = inst.rig;
         entry.animations = inst.animations;
-        entry.floatY = inst.floatY;
+        entry.floatY = matchSculpt ? 0 : inst.floatY;
         entry.isPlaceholder = false;
       }
     }
@@ -2156,22 +2226,38 @@
     emblemMesh.position.set(0, 0.016, 0.0);
     rootGroup.add(emblemMesh);
 
-    // 2. Soft natural contact shadow directly beneath the Pokémon's feet
+    // 2. Soft natural contact shadow + sleek High-Contrast White/Black Team Pedestal!
     const cShadow = new THREE.Mesh(sharedGeos.contactShadow, sharedMats.contactShadow);
     cShadow.rotation.x = -Math.PI / 2;
     cShadow.position.set(0, 0.012, -0.02);
-    cShadow.scale.setScalar(0.66);
+    cShadow.scale.setScalar(0.80);
     rootGroup.add(cShadow);
 
+    const plinth = new THREE.Mesh(
+      sharedGeos.teamPlinthSlim,
+      color === 'w' ? sharedMats.plinthWhite : sharedMats.plinthBlack
+    );
+    plinth.position.y = 0.038;
+    plinth.castShadow = true;
+    plinth.receiveShadow = true;
+    rootGroup.add(plinth);
+
+    const plinthTrim = new THREE.Mesh(
+      sharedGeos.teamPlinthTrim,
+      color === 'w' ? sharedMats.goldTrim : sharedMats.silverTrim
+    );
+    plinthTrim.rotation.x = Math.PI / 2;
+    plinthTrim.position.y = 0.072;
+    rootGroup.add(plinthTrim);
+
     // 2b. Crisp bottom-right corner Chess Piece Coin Medallion (always visible next to the Pokémon!)
-    const roleBadge = new THREE.Sprite(getCornerRoleBadgeMaterial(color, type));
-    roleBadge.position.set(0.35, 0.22, 0.36);
+    const roleBadge = new THREE.Sprite(getCornerRoleBadgeMaterial(color, type, false));
+    roleBadge.position.set(0.35, 0.24, 0.36);
     roleBadge.scale.set(0.34, 0.34, 1);
     roleBadge.renderOrder = 16;
     rootGroup.add(roleBadge);
 
-    // 3. Full 3D Character Model standing directly ON TOP of the luminous chess emblem!
-    // Facing direction adapts cleanly whether player is White (Ash bottom) or Black (Cynthia bottom)!
+    // 3. Full 3D Character Model standing directly ON TOP of the White/Black Team Pedestal!
     const baseYaw = computeBaseYaw(color, c);
 
     let modelRoot = null;
@@ -2185,12 +2271,14 @@
     if (type === 'k') {
       // Sculpted 3D Nintendo-Chibi Ash or Cynthia
       modelRoot = createChibiTrainerModel(color);
+      modelRoot.position.y = 0.075;
       modelRoot.rotation.y = baseYaw;
       rootGroup.add(modelRoot);
     } else if (glbCache.has(key)) {
       // Real Switch 3D Pokémon GLB model!
       const inst = instantiatePokemonModel(key);
       modelRoot = inst.wrapper;
+      modelRoot.position.y = 0.075;
       modelRoot.rotation.y = baseYaw;
       mixer = inst.mixer;
       rig = inst.rig;
@@ -2211,7 +2299,7 @@
         new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3 })
       );
       ph.add(top, bot);
-      ph.position.y = 0.25;
+      ph.position.y = 0.32;
       modelRoot = ph;
       rootGroup.add(modelRoot);
     }
@@ -2244,10 +2332,102 @@
     return { group: rootGroup, modelRoot, hitMesh, roleBadge, mixer, rig, questionSprite, animations, floatY, isPlaceholder, baseYaw };
   }
 
+  /**
+   * Dual-Tone Luxury Sculpted Pokémon Chess Figures (白黑精灵模式):
+   *  - Strictly ONE color per side: Ivory White Porcelain vs Deep Obsidian Onyx!
+   *  - Same canonical Pokémon shape for the same chess role on BOTH sides (eliminates "看脸记两套动物"!).
+   *  - Thick high-contrast Staunton plinth + crisp monochrome bottom-right ♔♕♖♗♘♙ coin!
+   */
+  function createSculptPokemonEntity(color, type, c) {
+    const rootGroup = new THREE.Group();
+    const canonicalKey = `w_${type}`;
+    const trimMat = color === 'w' ? sharedMats.goldTrim : sharedMats.silverTrim;
+
+    const cShadow = new THREE.Mesh(sharedGeos.contactShadow, sharedMats.contactShadow);
+    cShadow.rotation.x = -Math.PI / 2;
+    cShadow.position.y = 0.012;
+    cShadow.scale.setScalar(0.84);
+    rootGroup.add(cShadow);
+
+    const plinth = new THREE.Mesh(
+      sharedGeos.teamPlinth,
+      color === 'w' ? sharedMats.plinthWhite : sharedMats.plinthBlack
+    );
+    plinth.position.y = 0.05;
+    plinth.castShadow = true;
+    plinth.receiveShadow = true;
+    rootGroup.add(plinth);
+
+    const plinthTrim = new THREE.Mesh(sharedGeos.teamPlinthTrim, trimMat);
+    plinthTrim.rotation.x = Math.PI / 2;
+    plinthTrim.position.y = 0.095;
+    rootGroup.add(plinthTrim);
+
+    // Crisp monochrome high-contrast corner coin medallion (♔ ♕ ♖ ♗ ♘ ♙)
+    const roleBadge = new THREE.Sprite(getCornerRoleBadgeMaterial(color, type, true));
+    roleBadge.position.set(0.35, 0.25, 0.36);
+    roleBadge.scale.set(0.35, 0.35, 1);
+    roleBadge.renderOrder = 16;
+    rootGroup.add(roleBadge);
+
+    const baseYaw = computeBaseYaw(color, c);
+    let modelRoot = null;
+    let mixer = null;
+    let rig = null;
+    let animations = [];
+    let isPlaceholder = false;
+
+    if (type === 'k') {
+      // Sculpted Ivory/Obsidian Royal King Figurine with unmistakable metallic King Cross on top!
+      modelRoot = createChibiTrainerModel('w');
+      applySculptMaterial(modelRoot, color);
+      const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.24, 0.065), trimMat);
+      crossV.position.set(0, 1.38, 0);
+      crossV.castShadow = true;
+      const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.062, 0.065), trimMat);
+      crossH.position.set(0, 1.43, 0);
+      crossH.castShadow = true;
+      modelRoot.add(crossV, crossH);
+      modelRoot.position.y = 0.10;
+      modelRoot.rotation.y = baseYaw;
+      rootGroup.add(modelRoot);
+    } else if (glbCache.has(canonicalKey)) {
+      const inst = instantiatePokemonModel(canonicalKey);
+      modelRoot = inst.wrapper;
+      applySculptMaterial(modelRoot, color);
+      modelRoot.position.y = 0.10;
+      modelRoot.rotation.y = baseYaw;
+      mixer = inst.mixer;
+      rig = inst.rig;
+      animations = inst.animations;
+      rootGroup.add(modelRoot);
+    } else {
+      loadPokemonGLB(canonicalKey);
+      isPlaceholder = true;
+      const ph = new THREE.Mesh(
+        new THREE.SphereGeometry(0.24, 16, 12),
+        color === 'w' ? sharedMats.sculptWhite : sharedMats.sculptBlack
+      );
+      ph.position.y = 0.36;
+      ph.castShadow = true;
+      modelRoot = ph;
+      rootGroup.add(modelRoot);
+    }
+
+    const hitMesh = new THREE.Mesh(
+      sharedGeos.hitCylinder,
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    hitMesh.position.y = 0.44;
+    rootGroup.add(hitMesh);
+
+    return { group: rootGroup, modelRoot, hitMesh, roleBadge, mixer, rig, questionSprite: null, animations, floatY: 0, isPlaceholder, baseYaw };
+  }
+
   function createClassicPieceMesh(color, type) {
     const rootGroup = new THREE.Group();
     const mat = color === 'w' ? sharedMats.classicWhite : sharedMats.classicBlack;
-    const trimMat = color === 'w' ? sharedMats.goldTrim : sharedMats.purpleTrim;
+    const trimMat = color === 'w' ? sharedMats.goldTrim : sharedMats.silverTrim;
 
     const cShadow = new THREE.Mesh(sharedGeos.contactShadow, sharedMats.contactShadow);
     cShadow.rotation.x = -Math.PI / 2;
@@ -2283,8 +2463,14 @@
       const m = new THREE.Mesh(sharedGeos.staunton_b, mat);
       m.castShadow = true; m.receiveShadow = true;
       modelRoot.add(m);
-      const finial = new THREE.Mesh(new THREE.SphereGeometry(0.075, 14, 14), trimMat);
-      finial.position.y = 1.22;
+      // Unmistakable Bishop diagonal miter band + prominent round finial orb!
+      const miterBand = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.022, 8, 24), trimMat);
+      miterBand.position.y = 0.94;
+      miterBand.rotation.x = Math.PI / 2 + 0.42;
+      miterBand.rotation.z = 0.35;
+      modelRoot.add(miterBand);
+      const finial = new THREE.Mesh(new THREE.SphereGeometry(0.088, 14, 14), trimMat);
+      finial.position.y = 1.23;
       finial.castShadow = true;
       modelRoot.add(finial);
     } else if (type === 'n') {
@@ -2338,7 +2524,9 @@
   function createPieceEntry(color, type, theme, r, c) {
     const built = theme === 'classic'
       ? createClassicPieceMesh(color, type)
-      : createPokemonBattleEntity(color, type, c);
+      : theme === 'sculpt'
+        ? createSculptPokemonEntity(color, type, c)
+        : createPokemonBattleEntity(color, type, c);
 
     const pos = rcToWorld(r, c);
     built.group.position.set(pos.x, tileBaseTopY, pos.z);
@@ -3488,6 +3676,15 @@
       rebuildHoverPath(null, null, false);
     }
 
+    // Clear leftover colorful skill/idle particles immediately when switching piece theme
+    if (lastRenderedTheme !== snap.theme) {
+      lastRenderedTheme = snap.theme;
+      clearGroup(fxGroup);
+      activeFxParticles.length = 0;
+      activeSkillAttacks.length = 0;
+      activeShadowPools.length = 0;
+    }
+
     // 2. Detect new move for signature 3D movement animation & 3-Beat Capture Skill Combat!
     const moveKey = snap.lastMove
       ? `${snap.lastMove.from.r},${snap.lastMove.from.c}->${snap.lastMove.to.r},${snap.lastMove.to.c}`
@@ -4366,12 +4563,12 @@
           desiredYaw = entry.baseYaw + Math.sin(t * 1.9 + entry.phase) * 0.34;
         }
 
-        // Real 3D skeletal bone animations (Mew smooth ribbon tail, single Psyduck "?" head-tilt, Pikachu/Eevee/Charmander/Garchomp!)
-        if (entry.theme === 'pokemon' && !entry.isPlaceholder) {
+        // Real 3D skeletal bone animations (subtle in sculpt mode, full vibrant idle in pokemon mode!)
+        if ((entry.theme === 'pokemon' || entry.theme === 'sculpt') && !entry.isPlaceholder) {
           updateProceduralPokemonIdle(entry, key, t, now, isSelected);
         }
 
-        // Lively body motion & periodic signature idle micro-skills for every Pokémon!
+        // Lively body motion & periodic signature idle micro-skills for full-color Pokémon!
         if (entry.modelRoot && entry.theme === 'pokemon' && !entry.isPlaceholder) {
           if (pKey === 'b_q') {
             entry.modelRoot.rotation.z = -Math.cos(t * 1.9 + entry.phase) * 0.14;
@@ -4412,8 +4609,8 @@
         }
       }
 
-      // Smoothly turn Pokémon / Trainer model toward desired facing yaw
-      if (entry.modelRoot && entry.theme === 'pokemon' && !entry.isPlaceholder) {
+      // Smoothly turn Pokémon / Trainer / Sculpted figurine toward desired facing yaw
+      if (entry.modelRoot && (entry.theme === 'pokemon' || entry.theme === 'sculpt') && !entry.isPlaceholder) {
         entry.currentYaw = lerpAngle(entry.currentYaw, desiredYaw, Math.min(1, 10 * dt));
         entry.modelRoot.rotation.y = entry.currentYaw;
       }

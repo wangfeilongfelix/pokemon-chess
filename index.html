@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-title" content="精灵象棋" />
   <title>小智的宝可梦象棋乐园</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%23FFE066' stroke='%235C3D00' stroke-width='6'/%3E%3Ccircle cx='35' cy='46' r='6' fill='%23222'/%3E%3Ccircle cx='65' cy='46' r='6' fill='%23222'/%3E%3Ccircle cx='25' cy='60' r='8' fill='%23FF595E'/%3E%3Ccircle cx='75' cy='60' r='8' fill='%23FF595E'/%3E%3Cpath d='M40 62 Q50 72 60 62' fill='none' stroke='%235C3D00' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="styles.css?v=31" />
+  <link rel="stylesheet" href="styles.css?v=37" />
 </head>
 <body>
   <canvas id="confetti-canvas" class="confetti-canvas"></canvas>
@@ -31,9 +31,9 @@
         <span class="pill-icon">📅</span>
         <span class="pill-label" id="top-streak-label">连签 0 天</span>
       </button>
-      <button id="btn-theme" class="icon-pill pill-theme" title="切换精灵棋子或经典棋子">
-        <span class="pill-icon" id="theme-icon">⚡</span>
-        <span class="pill-label" id="theme-label">精灵棋子</span>
+      <button id="btn-theme" class="icon-pill pill-theme" title="切换棋子样式：经典专注 / 白黑精灵 / 彩色乐园">
+        <span class="pill-icon" id="theme-icon">♟️</span>
+        <span class="pill-label" id="theme-label">经典专注</span>
       </button>
       <button id="btn-pokedex" class="icon-pill" title="宝可梦图鉴">
         <span class="pill-icon">📖</span>
@@ -98,11 +98,19 @@
     <div class="play-layout">
       <!-- Board Column -->
       <section class="board-stage">
-        <div class="board-view-bar" id="board-view-bar" role="group" aria-label="棋盘视角切换">
-          <button class="view-mode-btn active" data-board-mode="3d" title="真 3D 宝可梦立体对战视角">🧊 3D 立体</button>
-          <button class="view-mode-btn" data-board-mode="top3d" title="高空俯视 3D 视角（数格子更轻松）">📐 高空 3D</button>
-          <button class="view-mode-btn" data-board-mode="2d" title="切回经典 2D 平面棋盘">🗺️ 2D 平面</button>
-          <button id="btn-reset-cam" class="view-mode-btn view-reset-btn hidden" title="一键摆正 3D 视角">↺ 摆正</button>
+        <div class="board-view-bar" id="board-view-bar" role="group" aria-label="棋子样式与视角切换">
+          <div class="bar-group">
+            <button class="view-mode-btn theme-mode-btn active" data-piece-theme="classic" title="经典纯黑白棋子 + 护眼素雅棋盘（学开局、护眼专注首选）">♟️ 经典专注</button>
+            <button class="view-mode-btn theme-mode-btn" data-piece-theme="sculpt" title="纯白玉 vs 深黑曜石单色精灵雕像（同兵种同形、不晃眼）">🤍 白黑精灵</button>
+            <button class="view-mode-btn theme-mode-btn" data-piece-theme="pokemon" title="彩色小智 vs 竹兰宝可梦乐园（趣味奖励模式）">🌈 彩色乐园</button>
+          </div>
+          <span class="fx-divider" aria-hidden="true"></span>
+          <div class="bar-group">
+            <button class="view-mode-btn active" data-board-mode="3d" title="真 3D 立体视角">🧊 3D</button>
+            <button class="view-mode-btn" data-board-mode="top3d" title="高空俯视 3D 视角（数格子更轻松）">📐 高空</button>
+            <button class="view-mode-btn" data-board-mode="2d" title="经典 2D 平面棋盘">🗺️ 2D</button>
+            <button id="btn-reset-cam" class="view-mode-btn view-reset-btn hidden" title="一键摆正 3D 视角">↺ 摆正</button>
+          </div>
         </div>
         <div class="board-frame mode-3d" id="board-frame">
           <div id="board3d-container" class="board3d-container" aria-label="3D宝可梦国际象棋棋盘"></div>
@@ -113,7 +121,8 @@
         </div>
         <div class="world-fx-bar" id="world-fx-bar" role="group" aria-label="3D场景与天气切换">
           <div class="fx-pill-group">
-            <button class="fx-pill active" data-scene="meadow" title="阳光绿草地">🌿 草地</button>
+            <button class="fx-pill active" data-scene="focus" title="低饱和护眼素雅棋盘（零干扰，最省眼力）">🍃 护眼</button>
+            <button class="fx-pill" data-scene="meadow" title="阳光绿草地">🌿 草地</button>
             <button class="fx-pill" data-scene="snow" title="冰雪雪地与小雪人">❄️ 雪地</button>
             <button class="fx-pill" data-scene="rain" title="细雨森林与水洼涟漪">🌧️ 雨天</button>
             <button class="fx-pill" data-scene="beach" title="阳光海边与3D海浪">🏖️ 海边</button>
@@ -425,13 +434,13 @@
   <script src="js/lib/DRACOLoader.js?v=20"></script>
   <script src="js/lib/SkeletonUtils.js?v=20"></script>
   <script src="js/engine.js?v=20"></script>
-  <script src="js/pieces.js?v=20"></script>
-  <script src="js/audio.js?v=34"></script>
+  <script src="js/pieces.js?v=36"></script>
+  <script src="js/audio.js?v=36"></script>
   <script src="js/puzzles.js?v=20"></script>
   <script src="js/openings.js?v=31"></script>
   <script src="js/ai.js?v=31"></script>
-  <script src="js/world3d.js?v=33"></script>
-  <script src="js/board3d.js?v=33"></script>
-  <script src="js/app.js?v=33"></script>
+  <script src="js/world3d.js?v=38"></script>
+  <script src="js/board3d.js?v=37"></script>
+  <script src="js/app.js?v=36"></script>
 </body>
 </html>
