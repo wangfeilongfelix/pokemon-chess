@@ -2875,11 +2875,19 @@
 
   function onBoardPointerDown(ev) {
     if (ev.button !== undefined && ev.button !== 0) return;
-    if (!app.state || app.aiThinking || app.pendingGuardMove) return;
+    if (!app.state || app.aiThinking) return;
     if (app.view === 'puzzle' && app.puzzleSolved) return;
     if (app.view === 'endgame' && app.endgameOver) return;
     if (app.view === 'opening' && app.openingCompleted) return;
     if (app.view === 'battle' && app.battleOver) return;
+
+    // Never silently deadlock the board if Blunder/Stalemate Guard card is open:
+    // tapping anywhere on the board cleanly dismisses the pending warning so the player can immediately pick another move!
+    if (app.pendingGuardMove) {
+      app.pendingGuardMove = null;
+      app.overlayArrows = [];
+      el.blunderCard.classList.add('hidden');
+    }
 
     // Strictly block moving/undoing while stepping back through battle history!
     if (isReviewingBattle()) {
