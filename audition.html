@@ -266,7 +266,7 @@
   </div>
 
   <script>
-    const VER = 'v44';
+    const VER = 'v45';
     let currentAudio = null;
     let currentCardEl = null;
 
@@ -282,9 +282,9 @@
           { id: 'cynthia_yujie_1', label: '① 优雅御姐轻笑：「呵呵~」⭐（已启用）', dur: '1.0s', desc: '零背景音乐纯人声，淡定自信的冠军轻笑', url: 'sounds/audition/cynthia_yujie_1.mp3', vol: 0.82, rec: true },
           { id: 'cynthia_yujie_2', label: '② 慵懒御姐轻哼：「嗯哼哼~」⭐（已启用）', dur: '1.2s', desc: '零背景音乐纯人声，高雅迷人的从容轻哼', url: 'sounds/audition/cynthia_yujie_2.mp3', vol: 0.82, rec: true },
           { id: 'cynthia_yujie_3', label: '③ 飒爽御姐发力：「哈！」⭐（已启用）', dur: '0.7s', desc: '零背景音乐纯人声，干脆帅气的一声御姐短音', url: 'sounds/audition/cynthia_yujie_3.mp3', vol: 0.80, rec: true },
-          { id: 'cynthia_yujie_4', label: '④ 沉稳御姐低吟：「嗯——」⭐（已启用）', dur: '1.2s', desc: '零背景音乐纯人声，下棋思考般的优雅沉吟', url: 'sounds/audition/cynthia_yujie_4.mp3', vol: 0.82, rec: true },
-          { id: 'cynthia_yujie_5', label: '⑤ 备选御姐爽朗笑：「呵…哈哈~」', dur: '1.3s', desc: '零背景音乐纯人声，舒展优雅的轻笑', url: 'sounds/audition/cynthia_yujie_5.mp3', vol: 0.80, rec: false },
-          { id: 'cynthia_yujie_6', label: '⑥ 备选御姐轻叹：「呼…」', dur: '0.9s', desc: '零背景音乐纯人声，淡定气场轻呼', url: 'sounds/audition/cynthia_yujie_6.mp3', vol: 0.80, rec: false }
+          { id: 'cynthia_yujie_4', label: '④ 沉稳御姐低吟：「嗯——」', dur: '1.2s', desc: '零背景音乐纯人声，下棋思考般的优雅沉吟', url: 'sounds/audition/cynthia_yujie_4.mp3', vol: 0.82, rec: false },
+          { id: 'cynthia_yujie_5', label: '⑤ 优雅御姐爽朗笑：「呵…哈哈~」⭐（已启用）', dur: '1.3s', desc: '零背景音乐纯人声，舒展优雅的轻笑', url: 'sounds/audition/cynthia_yujie_5.mp3', vol: 0.80, rec: true },
+          { id: 'cynthia_yujie_6', label: '⑥ 淡定御姐轻叹：「呼…」⭐（已启用）', dur: '0.9s', desc: '零背景音乐纯人声，淡定气场轻呼', url: 'sounds/audition/cynthia_yujie_6.mp3', vol: 0.80, rec: true }
         ]
       },
       {
@@ -325,7 +325,7 @@
           { id: 'ash_cn_1', label: '① 官方中文：「这也是我们的节奏哦！」⭐（已启用）', dur: '2.0s', desc: '录音棚零杂音原声，阳光元气，超贴合下棋节奏', url: 'sounds/audition/ash_cn_1.mp3', vol: 0.84, rec: true },
           { id: 'ash_cn_2', label: '② 官方中文：「用尽全力决胜负吧！」⭐（已启用）', dur: '1.8s', desc: '录音棚零杂音原声，对战气势满满', url: 'sounds/audition/ash_cn_2.mp3', vol: 0.84, rec: true },
           { id: 'ash_cn_3', label: '③ 官方中文：「接招吧！」⭐（已启用）', dur: '0.8s', desc: '录音棚零杂音超短干脆台词，走棋不拖沓', url: 'sounds/audition/ash_cn_3.mp3', vol: 0.84, rec: true },
-          { id: 'ash_cn_4', label: '④ 官方中文：「我们，是不会输的！」⭐（已启用）', dur: '2.2s', desc: '录音棚零杂音原声，温柔鼓励不放弃', url: 'sounds/audition/ash_cn_4.mp3', vol: 0.84, rec: true },
+          { id: 'ash_cn_4', label: '④ 官方中文：「我们，是不会输的！」（备选）', dur: '2.2s', desc: '录音棚零杂音原声，温柔鼓励不放弃', url: 'sounds/audition/ash_cn_4.mp3', vol: 0.84, rec: false },
           { id: 'ash_cn_choose', label: '⑤ 动画原声：「就决定是你了！」（备选）', dur: '1.5s', desc: '最经典招牌台词（带一点动画出场音效）', url: 'sounds/audition/ash_cn_choose.mp3', vol: 0.80, rec: false },
           { id: 'ash_cn_pika10w', label: '⑥ 官方中文：「皮卡丘！就这样使用十万伏特！」（备选）', dur: '2.8s', desc: '录音棚零杂音原声，超热血名台词', url: 'sounds/audition/ash_cn_pika10w.mp3', vol: 0.82, rec: false }
         ]
@@ -340,8 +340,8 @@
         clips: [
           { id: 'char_cn_3', label: '① 中文动画：嗯！嗯嗯！⭐', dur: '1.3s', desc: '国语动画第17集，最简短干脆的呆萌小奶音（零背景音乐）', url: 'sounds/audition/char_cn_3.mp3', vol: 0.78, rec: true },
           { id: 'char_cn_2', label: '② 中文动画：嗯~嗯~嗯~ ⭐', dur: '1.4s', desc: '国语动画第17集，软乎乎的小火龙撒娇短音', url: 'sounds/audition/char_cn_2.mp3', vol: 0.78, rec: true },
-          { id: 'char_cn_1', label: '③ 中文动画：嗯嗯~嗯嗯~', dur: '1.5s', desc: '国语动画第17集，小奶音哼哼四连声', url: 'sounds/audition/char_cn_1.mp3', vol: 0.78, rec: false },
-          { id: 'char_jp_1', label: '④ 动画原声：哦吼~嗯！⭐', dur: '1.1s', desc: '初登场回原声，俏皮短促超可爱', url: 'sounds/audition/char_jp_1.mp3', vol: 0.78, rec: true },
+          { id: 'char_cn_1', label: '③ 中文动画：嗯嗯~嗯嗯~ ⭐（已启用）', dur: '1.5s', desc: '国语动画第17集，小奶音哼哼四连声', url: 'sounds/audition/char_cn_1.mp3', vol: 0.78, rec: true },
+          { id: 'char_jp_1', label: '④ 动画原声：哦吼~嗯！', dur: '1.1s', desc: '初登场回原声，俏皮短促超可爱', url: 'sounds/audition/char_jp_1.mp3', vol: 0.78, rec: false },
           { id: 'char_jp_2', label: '⑤ 动画原声：呜！（极短）', dur: '0.6s', desc: '0.6 秒超短单音节，绝对不吵', url: 'sounds/audition/char_jp_2.mp3', vol: 0.78, rec: false },
           { id: 'char_jp_3', label: '⑥ 动画原声：嗯？（呆萌歪头）', dur: '0.6s', desc: '0.6 秒呆萌疑问短音，软萌有趣', url: 'sounds/audition/char_jp_3.mp3', vol: 0.78, rec: false }
         ]
@@ -356,7 +356,7 @@
         clips: [
           { id: 'bulba_jp_1', label: '① 动画原声：达内达内！⭐', dur: '1.1s', desc: '林原惠原版最经典短音，清脆超萌（零背景音乐）', url: 'sounds/audition/bulba_jp_1.mp3', vol: 0.80, rec: true },
           { id: 'bulba_jp_3', label: '② 动画原声：轻声达内~ ⭐', dur: '1.0s', desc: '超温柔奶萌软音，一点都不吵', url: 'sounds/audition/bulba_jp_3.mp3', vol: 0.80, rec: true },
-          { id: 'bulba_jp_2', label: '③ 动画原声：达内达内达~', dur: '1.2s', desc: '柔和可爱的三连短音', url: 'sounds/audition/bulba_jp_2.mp3', vol: 0.80, rec: false },
+          { id: 'bulba_jp_2', label: '③ 动画原声：达内达内达~ ⭐（已启用）', dur: '1.2s', desc: '柔和可爱的三连短音', url: 'sounds/audition/bulba_jp_2.mp3', vol: 0.80, rec: true },
           { id: 'bulba_cn_1', label: '④ 中文配音：种子！（极短）', dur: '0.7s', desc: '国语动画第17集，0.7 秒干脆“种子！”', url: 'sounds/audition/bulba_cn_1.mp3', vol: 0.78, rec: false },
           { id: 'bulba_cn_2', label: '⑤ 中文配音：种子，种子！', dur: '1.4s', desc: '国语动画第17集，清晰双连“种子，种子！”', url: 'sounds/audition/bulba_cn_2.mp3', vol: 0.78, rec: false }
         ]
@@ -471,13 +471,8 @@
           });
           item.querySelector('.pick-btn').addEventListener('click', () => {
             const set = selected[g.id];
-            if (g.id === 'b_r') {
-              set.clear();
-              set.add(c.id);
-            } else {
-              if (set.has(c.id) && set.size > 1) set.delete(c.id);
-              else set.add(c.id);
-            }
+            if (set.has(c.id) && set.size > 1) set.delete(c.id);
+            else set.add(c.id);
             renderGroups();
             updateSummary();
           });
