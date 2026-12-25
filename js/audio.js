@@ -7,7 +7,7 @@
  *   w_p (伊布):   4 random real Aoi Yuki Japanese cries!
  *   w_r (小火龙): charmander_cute_1..3.mp3 (3 short cute Chinese/Japanese anime cries!)
  *   w_b (妙蛙种子): bulbasaur_cute_1..2.mp3 (2 short cute anime "达内达内!" cries!)
- *   w_n (甲贺忍蛙): greninja_1.mp3
+ *   w_n (甲贺忍蛙): greninja_cute_1..4.mp3 (4 super-cute soft baby rain-frog chirps, replaced harsh game cry!)
  *   w_k (小智):   clean bright hero chime + pokeball capture pop!
  *
  * Black Team (竹兰队):
@@ -21,7 +21,7 @@
 (function (root) {
   'use strict';
 
-  const VER = 'v36';
+  const VER = 'v41';
   let audioCtx = null;
   let soundEnabled = true;
   let unlocked = false;
@@ -59,7 +59,10 @@
       { url: `sounds/sfx/bulbasaur_cute_2.mp3?${VER}`, volume: 0.80 },
     ],
     w_n: [
-      { url: `sounds/sfx/greninja_1.mp3?${VER}`, volume: 0.85 },
+      { url: `sounds/sfx/greninja_cute_1.mp3?${VER}`, volume: 0.78 },
+      { url: `sounds/sfx/greninja_cute_2.mp3?${VER}`, volume: 0.78 },
+      { url: `sounds/sfx/greninja_cute_3.mp3?${VER}`, volume: 0.78 },
+      { url: `sounds/sfx/greninja_cute_4.mp3?${VER}`, volume: 0.70 },
     ],
     b_k: [
       { url: `sounds/sfx/cynthia_1.mp3?${VER}`, volume: 0.9 },
