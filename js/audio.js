@@ -12,7 +12,7 @@
  *
  * Black Team (竹兰队):
  *   b_q (梦幻):     4 random real Japanese Mew cries!
- *   b_r (烈咬陆鲨): garchomp_roar.mp3 (Charizard anime roar as requested!)
+ *   b_r (烈咬陆鲨): gentle cute chime (ui_ding.mp3, replaced loud roar per parent feedback)
  *   b_b (果然翁):   wobbuffet_1.mp3
  *   b_n (谜拟Q):    mimikyu_1.mp3
  *   b_p (可达鸭):   psyduck_1.mp3
@@ -21,7 +21,7 @@
 (function (root) {
   'use strict';
 
-  const VER = 'v9';
+  const VER = 'v34';
   let audioCtx = null;
   let soundEnabled = true;
   let unlocked = false;
@@ -69,7 +69,7 @@
       { url: `sounds/sfx/mew_4.mp3?${VER}`, volume: 0.92 },
     ],
     b_r: [
-      { url: `sounds/sfx/garchomp_roar.mp3?${VER}`, volume: 0.72, maxMs: 2500 },
+      { url: `sounds/sfx/ui_ding.mp3?${VER}`, volume: 0.45, maxMs: 700 },
     ],
     b_b: [
       { url: `sounds/sfx/wobbuffet_1.mp3?${VER}`, volume: 0.86 },
@@ -90,7 +90,7 @@
     w_p: { name: '电光一闪', emoji: '✨', color: '#F59E0B', sound: `sounds/sfx/skill_super.mp3?${VER}`, synth: 'spark', volume: 0.78 },
     w_k: { name: '去吧！精灵球', emoji: '🔴', color: '#EF476F', sound: `sounds/sfx/pokeball_pop.mp3?${VER}`, synth: 'ball', volume: 0.86 },
     b_q: { name: '精神强念', emoji: '💖', color: '#F472B6', sound: `sounds/sfx/skill_super.mp3?${VER}`, synth: 'psychic', volume: 0.78 },
-    b_r: { name: '龙爪猛击', emoji: '💥', color: '#3B82F6', sound: `sounds/sfx/garchomp_roar.mp3?${VER}`, synth: 'fire', volume: 0.72 },
+    b_r: { name: '龙爪猛击', emoji: '💥', color: '#3B82F6', sound: `sounds/sfx/skill_super.mp3?${VER}`, synth: 'spark', volume: 0.72 },
     b_b: { name: '双倍奉还', emoji: '🛡️', color: '#22D3EE', sound: `sounds/sfx/skill_super.mp3?${VER}`, synth: 'spark', volume: 0.78 },
     b_n: { name: '暗影爪', emoji: '👻', color: '#A855F7', sound: `sounds/sfx/skill_super.mp3?${VER}`, synth: 'shadow', volume: 0.78 },
     b_p: { name: '念力水枪', emoji: '💧', color: '#FACC15', sound: `sounds/sfx/skill_super.mp3?${VER}`, synth: 'water', volume: 0.78 },
@@ -349,7 +349,7 @@
       playMP3(skill.sound, {
         volume: skill.volume,
         slot: 'skill',
-        maxMs: key === 'w_q' ? 4900 : key === 'b_r' ? 2500 : 2000,
+        maxMs: key === 'w_q' ? 4900 : 2000,
       });
     }
 
