@@ -2,6 +2,11 @@
 
 > 当家长换到 Windows 笔记本或其他电脑继续开发时，先读本文件即可 100% 接手全部背景与约定。
 
+## 0. 项目与线上地址
+- **GitHub 仓库**：`https://github.com/wangfeilongfelix/pokemon-chess.git`（分支：`main`）
+- **iPad 永久线上网址（GitHub Pages）**：`https://wangfeilongfelix.github.io/pokemon-chess/`
+- **网络小提示**：在国内网络环境下若 `git push` 直连超时，先读取当前系统代理（如 Clash 的本地 HTTP 代理端口）再执行推送即可秒传。
+
 ## 1. 目标用户与设计原则
 - **玩家**：5 岁小女孩，刚学会国际象棋规则并刚开始实战，主要在 **iPad 触屏**上玩（不会用鼠标，点击优先 + 拖放辅助，防误触滚动）。
 - **家长偏好**：
