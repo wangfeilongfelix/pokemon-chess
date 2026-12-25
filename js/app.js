@@ -13,6 +13,7 @@
   const P = window.ChessPieces;
   const A = window.KidAudio;
   const Z = window.ChessPuzzles;
+  const OP = window.ChessOpenings;
   const AI = window.GentleAI;
   const B3D = window.ChessBoard3D || null;
 
@@ -47,7 +48,7 @@
 
   // ==================== APP STATE ====================
   const app = {
-    view: 'home', // 'home' | 'puzzle' | 'endgame' | 'battle'
+    view: 'home', // 'home' | 'puzzle' | 'endgame' | 'opening' | 'free' | 'battle'
     theme: 'pokemon',
     boardMode: '3d', // '3d' | 'top3d' | '2d'
     scene3d: 'meadow', // 'meadow' | 'snow' | 'rain' | 'beach' | 'prairie'
@@ -70,8 +71,25 @@
     endgameGuardEnabled: true,
     endgameOver: false,
 
+    // Opening Academy state
+    openingId: 'italian_piano',
+    openingSide: 'w',       // 'w' (Ash White) | 'b' (Cynthia Black)
+    openingMode: 'guide',   // 'guide' (coach tips + hint highlight) | 'test' (blind recitation!)
+    openingStepIdx: 0,
+    openingMistakes: 0,
+    openingCompleted: false,
+    openingSessionId: 0,
+    openingHintShown: false,
+
+    // Free Board / Opening Recitation state (Play BOTH White & Black!)
+    freeTimeline: [],       // [{ fen, lastMove, san, uci, label }]
+    freeReviewIdx: 0,
+    freeFlipped: false,
+    freeLastDetectedName: '',
+
     // Battle state
     battlePresetId: 'mini',
+    battleDifficulty: 'lv1', // 'lv1'..'lv5' (5 progressive AI tiers!)
     battlePlayerColor: 'w', // 'w' (Ash White first) | 'b' (Cynthia Black second!)
     battleTimeline: [],     // Read-only ply-by-ply history: [{ fen, lastMove, label }]
     battleReviewIdx: 0,     // Current viewed ply index (strictly no undo!)
@@ -107,6 +125,7 @@
         solved: raw.solved || {},
         battleWins: raw.battleWins || 0,
         endgameClears: raw.endgameClears || { two_rooks: 0, one_queen: 0, one_rook: 0 },
+        openingClears: raw.openingClears || {},
         bonusStars: raw.bonusStars || 0,
         checkins: Array.isArray(raw.checkins) ? raw.checkins : [], // ['YYYY-MM-DD', ...]
         dailyLog: raw.dailyLog || {}, // { 'YYYY-MM-DD': { puzzles, endgame, battleMoves, claimed } }
@@ -115,12 +134,14 @@
         scene3d: raw.scene3d || 'meadow',
         weather3d: raw.weather3d || 'sunny',
         battlePlayerColor: raw.battlePlayerColor === 'b' ? 'b' : 'w',
+        battleDifficulty: /^lv[1-5]$/.test(raw.battleDifficulty || '') ? raw.battleDifficulty : 'lv1',
       };
     } catch (_) {
       return {
         solved: {},
         battleWins: 0,
         endgameClears: { two_rooks: 0, one_queen: 0, one_rook: 0 },
+        openingClears: {},
         bonusStars: 0,
         checkins: [],
         dailyLog: {},
@@ -129,6 +150,7 @@
         scene3d: 'meadow',
         weather3d: 'sunny',
         battlePlayerColor: 'w',
+        battleDifficulty: 'lv1',
       };
     }
   }
@@ -140,6 +162,7 @@
       app.progress.scene3d = app.scene3d;
       app.progress.weather3d = app.weather3d;
       app.progress.battlePlayerColor = app.battlePlayerColor;
+      app.progress.battleDifficulty = app.battleDifficulty;
       localStorage.setItem(STORAGE_KEY, JSON.stringify(app.progress));
     } catch (_) {}
   }
@@ -149,20 +172,38 @@
   }
 
   function getPlayerColor() {
-    return app.view === 'battle' ? app.battlePlayerColor : 'w';
+    if (app.view === 'battle') return app.battlePlayerColor;
+    if (app.view === 'opening') return app.openingSide;
+    if (app.view === 'free') return app.state ? app.state.turn : 'w';
+    return 'w';
   }
 
   function isBoardFlipped() {
-    return app.view === 'battle' && app.battlePlayerColor === 'b';
+    if (app.view === 'battle') return app.battlePlayerColor === 'b';
+    if (app.view === 'opening') return app.openingSide === 'b';
+    if (app.view === 'free') return !!app.freeFlipped;
+    return false;
   }
 
   function isReviewingBattle() {
     return app.view === 'battle' && app.battleTimeline.length > 0 && app.battleReviewIdx < app.battleTimeline.length - 1;
   }
 
+  function isReviewingFree() {
+    return app.view === 'free' && app.freeTimeline.length > 0 && app.freeReviewIdx < app.freeTimeline.length - 1;
+  }
+
+  function isReviewingAny() {
+    return isReviewingBattle() || isReviewingFree();
+  }
+
   function getDisplayedState() {
     if (isReviewingBattle()) {
       const entry = app.battleTimeline[app.battleReviewIdx];
+      if (entry) return E.parseFEN(entry.fen);
+    }
+    if (isReviewingFree()) {
+      const entry = app.freeTimeline[app.freeReviewIdx];
       if (entry) return E.parseFEN(entry.fen);
     }
     return app.state;
@@ -171,6 +212,10 @@
   function getDisplayedLastMove() {
     if (isReviewingBattle()) {
       const entry = app.battleTimeline[app.battleReviewIdx];
+      return entry ? entry.lastMove : null;
+    }
+    if (isReviewingFree()) {
+      const entry = app.freeTimeline[app.freeReviewIdx];
       return entry ? entry.lastMove : null;
     }
     return app.lastMove;
@@ -203,6 +248,7 @@
   function getTotalStars() {
     return (
       Object.keys(app.progress.solved).length +
+      Object.keys(app.progress.openingClears || {}).length +
       (app.progress.battleWins || 0) * 2 +
       getTotalEndgameClears() +
       (app.progress.bonusStars || 0)
@@ -280,10 +326,40 @@
     battleNav: $('battle-nav'),
     btnSideW: $('btn-side-w'),
     btnSideB: $('btn-side-b'),
+    battleDiffRow: $('battle-diff-row'),
+    battleDiffDesc: $('battle-diff-desc'),
     battlePresets: $('battle-presets'),
     btnToggleShield: $('btn-toggle-shield'),
     btnToggleRadar: $('btn-toggle-radar'),
     microTip: $('micro-tip'),
+
+    openingNav: $('opening-nav'),
+    btnOpSideW: $('btn-op-side-w'),
+    btnOpSideB: $('btn-op-side-b'),
+    btnOpModeGuide: $('btn-op-mode-guide'),
+    btnOpModeTest: $('btn-op-mode-test'),
+    openingPicker: $('opening-picker'),
+    openingStepBadge: $('opening-step-badge'),
+    openingMasteryBadge: $('opening-mastery-badge'),
+    openingSanStrip: $('opening-san-strip'),
+    openingActions: $('opening-actions'),
+    btnOpHint: $('btn-op-hint'),
+    btnOpRetry: $('btn-op-retry'),
+    btnOpBattle: $('btn-op-battle'),
+
+    freeNav: $('free-nav'),
+    freeTurnPill: $('free-turn-pill'),
+    btnFreeFlip: $('btn-free-flip'),
+    freeDetectBox: $('free-detect-box'),
+    freeSanStrip: $('free-san-strip'),
+    btnFreeToBattle: $('btn-free-to-battle'),
+    freeActions: $('free-actions'),
+    freeReviewStatus: $('free-review-status'),
+    btnFreeLive: $('btn-free-live'),
+    btnFreeUndo: $('btn-free-undo'),
+    btnFreeBack: $('btn-free-back'),
+    btnFreeForward: $('btn-free-forward'),
+    btnFreeReset: $('btn-free-reset'),
 
     coachCard: $('coach-card'),
     coachAvatar: $('coach-avatar'),
@@ -340,6 +416,7 @@
     app.scene3d = app.progress.scene3d || 'meadow';
     app.weather3d = app.progress.weather3d || 'sunny';
     app.battlePlayerColor = app.progress.battlePlayerColor === 'b' ? 'b' : 'w';
+    app.battleDifficulty = app.progress.battleDifficulty || 'lv1';
 
     if (B3D && B3D.isSupported() && el.board3dContainer) {
       app.board3DReady = B3D.init(el.board3dContainer, {
@@ -437,6 +514,7 @@
       A.playSelect();
       A.stopSpeech();
       app.battleSessionId++;
+      app.openingSessionId++;
       app.aiThinking = false;
       showView('home');
       renderHome();
@@ -578,6 +656,13 @@
       } else if (app.view === 'endgame') {
         const drill = getCurrentEndgameDrill();
         startEndgameDrill(app.endgameDrillId, (app.endgameSetupIdx + 1) % drill.fens.length);
+      } else if (app.view === 'opening') {
+        const op = getCurrentOpening();
+        startBattleFromPosition(
+          E.toFEN(app.state),
+          app.openingSide,
+          `${op.icon} ${op.name}实战`
+        );
       } else {
         startBattle(app.battlePresetId);
       }
@@ -587,8 +672,82 @@
       A.playSelect();
       if (app.view === 'puzzle') startPuzzle(app.worldId, app.puzzleIdx);
       else if (app.view === 'endgame') startEndgameDrill(app.endgameDrillId, app.endgameSetupIdx);
+      else if (app.view === 'opening') startOpening(app.openingId, app.openingSide, app.openingMode);
       else startBattle(app.battlePresetId);
     });
+
+    // Opening Academy controls
+    if (el.btnOpSideW) {
+      el.btnOpSideW.addEventListener('click', () => {
+        if (app.openingSide === 'w') return;
+        A.playPokemonVoice('w', 'k');
+        startOpening(app.openingId, 'w', app.openingMode);
+      });
+    }
+    if (el.btnOpSideB) {
+      el.btnOpSideB.addEventListener('click', () => {
+        if (app.openingSide === 'b') return;
+        A.playPokemonVoice('b', 'k');
+        startOpening(app.openingId, 'b', app.openingMode);
+      });
+    }
+    if (el.btnOpModeGuide) {
+      el.btnOpModeGuide.addEventListener('click', () => {
+        if (app.openingMode === 'guide') return;
+        A.playSelect();
+        startOpening(app.openingId, app.openingSide, 'guide');
+      });
+    }
+    if (el.btnOpModeTest) {
+      el.btnOpModeTest.addEventListener('click', () => {
+        if (app.openingMode === 'test') return;
+        A.playSelect();
+        startOpening(app.openingId, app.openingSide, 'test');
+      });
+    }
+    if (el.btnOpHint) el.btnOpHint.addEventListener('click', () => showOpeningHint(true));
+    if (el.btnOpRetry) {
+      el.btnOpRetry.addEventListener('click', () => {
+        A.playSelect();
+        startOpening(app.openingId, app.openingSide, app.openingMode);
+      });
+    }
+    if (el.btnOpBattle) {
+      el.btnOpBattle.addEventListener('click', () => {
+        A.playSelect();
+        const op = getCurrentOpening();
+        startBattleFromPosition(E.toFEN(app.state), app.openingSide, `${op.icon} ${op.name}实战`);
+      });
+    }
+
+    // Free Board Mode controls
+    if (el.btnFreeFlip) {
+      el.btnFreeFlip.addEventListener('click', () => {
+        A.playSelect();
+        app.freeFlipped = !app.freeFlipped;
+        updateFreeUI();
+        renderBoard();
+      });
+    }
+    if (el.btnFreeToBattle) {
+      el.btnFreeToBattle.addEventListener('click', () => {
+        A.playSelect();
+        const curState = getDisplayedState() || app.state;
+        const playerCol = app.freeFlipped ? 'b' : 'w';
+        const detected = app.freeLastDetectedName ? `${app.freeLastDetectedName}实战` : '自定义摆棋实战';
+        startBattleFromPosition(E.toFEN(curState), playerCol, detected);
+      });
+    }
+    if (el.btnFreeUndo) el.btnFreeUndo.addEventListener('click', undoFreeMove);
+    if (el.btnFreeBack) el.btnFreeBack.addEventListener('click', () => stepFreeReview(-1));
+    if (el.btnFreeForward) el.btnFreeForward.addEventListener('click', () => stepFreeReview(1));
+    if (el.btnFreeLive) el.btnFreeLive.addEventListener('click', jumpToLiveFree);
+    if (el.btnFreeReset) {
+      el.btnFreeReset.addEventListener('click', () => {
+        A.playSelect();
+        startFreeBoard(app.freeFlipped);
+      });
+    }
 
     // Battle controls (Side Picker + Multi-step Read-Only Review, NO undo!)
     if (el.btnSideW) {
@@ -706,6 +865,11 @@
     if (name !== 'battle') {
       app.battleSessionId++;
       app.aiThinking = false;
+    }
+    if (name !== 'opening') {
+      app.openingSessionId++;
+    }
+    if (name !== 'battle' && name !== 'opening' && name !== 'free') {
       if (el.coachAvatar) el.coachAvatar.innerHTML = P.getPieceSVG('w', 'q', 'pokemon');
     }
     app.view = name;
@@ -717,6 +881,10 @@
     el.endgameActions.classList.toggle('hidden', name !== 'endgame');
     el.battleNav.classList.toggle('hidden', name !== 'battle');
     el.battleActions.classList.toggle('hidden', name !== 'battle');
+    if (el.openingNav) el.openingNav.classList.toggle('hidden', name !== 'opening');
+    if (el.openingActions) el.openingActions.classList.toggle('hidden', name !== 'opening');
+    if (el.freeNav) el.freeNav.classList.toggle('hidden', name !== 'free');
+    if (el.freeActions) el.freeActions.classList.toggle('hidden', name !== 'free');
     if (B3D && app.board3DReady) {
       B3D.setVisible(name !== 'home' && is3DMode());
     }
@@ -902,7 +1070,51 @@
 
     el.worldGrid.innerHTML = '';
 
-    // Featured Card: Checkmate Endgame Trainer (Double Rook / Single Queen / Single Rook!)
+    // 1. Featured Card: Opening Academy (Italian, Spanish, Four Knights, Scotch, Queen's Gambit, Sicilian, French!)
+    const opClears = app.progress.openingClears || {};
+    const opDoneCount = Object.keys(opClears).length;
+    const opTotalCount = OP ? OP.OPENINGS.length * 2 : 16;
+    const opCard = document.createElement('button');
+    opCard.className = 'world-card world-opening';
+    opCard.innerHTML = `
+      <div class="world-icon-box">📚</div>
+      <div class="world-info">
+        <div class="world-title">开局道馆（意大利 · 西班牙特训）</div>
+        <div class="world-sub">8 大经典国际象棋开局 · 白方/黑方双面演练 · 教练带练 + 盲背考核</div>
+        <div class="world-progress-row">
+          <span class="world-progress-pill">🇮🇹 意大利</span>
+          <span class="world-progress-pill">🇪🇸 西班牙</span>
+          <span class="world-progress-pill">⭐ ${opDoneCount} / ${opTotalCount}</span>
+        </div>
+      </div>
+    `;
+    opCard.addEventListener('click', () => {
+      A.playSelect();
+      startOpening(app.openingId, app.openingSide, app.openingMode);
+    });
+    el.worldGrid.appendChild(opCard);
+
+    // 2. Featured Card: Free Board / Opening Recitation Mode (Play BOTH White & Black!)
+    const freeCard = document.createElement('button');
+    freeCard.className = 'world-card world-free';
+    freeCard.innerHTML = `
+      <div class="world-icon-box">🎨</div>
+      <div class="world-info">
+        <div class="world-title">自由摆棋（背棋谱 · 双人对弈）</div>
+        <div class="world-sub">黑白两方全由自己走 · 实时识别开局名称 · 自由悔棋翻转，练背谱超顺手！</div>
+        <div class="world-progress-row">
+          <span class="world-progress-pill">📖 自动认开局</span>
+          <span class="world-progress-pill">🔄 黑白随心摆</span>
+        </div>
+      </div>
+    `;
+    freeCard.addEventListener('click', () => {
+      A.playSelect();
+      startFreeBoard(false);
+    });
+    el.worldGrid.appendChild(freeCard);
+
+    // 3. Featured Card: Checkmate Endgame Trainer (Double Rook / Single Queen / Single Rook!)
     const ec = app.progress.endgameClears || {};
     const egCard = document.createElement('button');
     egCard.className = 'world-card world-endgame';
@@ -951,16 +1163,18 @@
       el.worldGrid.appendChild(card);
     }
 
-    // Gentle Battle Card
+    // Gentle / 5-Tier Battle Card
+    const curLvObj = (AI.AI_LEVELS || []).find((l) => l.key === app.battleDifficulty) || (AI.AI_LEVELS && AI.AI_LEVELS[0]);
     const battleCard = document.createElement('button');
     battleCard.className = 'world-card world-battle';
     battleCard.innerHTML = `
       <div class="world-icon-box">⚔️</div>
       <div class="world-info">
-        <div class="world-title">小智 vs 竹兰 · 温柔对战</div>
-        <div class="world-sub">和温柔版竹兰冠军实战 · 带防丢子小护盾</div>
+        <div class="world-title">小智 vs 竹兰 · 5档智能对战</div>
+        <div class="world-sub">1星温柔启蒙 ➔ 5星冠军竹兰（宝宝和爸爸都能玩！）· 支持执白/执黑</div>
         <div class="world-progress-row">
-          <span class="world-progress-pill">🏆 已胜利 ${app.progress.battleWins} 局 · 随时开战</span>
+          <span class="world-progress-pill">🏆 已胜利 ${app.progress.battleWins} 局</span>
+          <span class="world-progress-pill">${curLvObj ? curLvObj.short : '1星 启蒙'}</span>
         </div>
       </div>
     `;
@@ -1666,6 +1880,7 @@
     el.winCard.classList.add('hidden');
     el.blunderCard.classList.add('hidden');
 
+    renderBattleDifficulties();
     renderBattlePresets();
     updateBattleSideUI();
     updateBattleToggles();
@@ -1673,17 +1888,98 @@
     updateBattleReviewUI();
     renderBoard();
 
+    const lvInfo = getBattleDifficultyObj();
     if (app.battlePlayerColor === 'b') {
       setLiveBattleCoach(
-        `欢迎来到【${preset.name}】！你现在操控🌙竹兰冠军黑方（后手），先看小智白方走第一步，注意看粉红色走棋轨迹哦！`,
-        '🌙 竹兰黑方后手练习'
+        `欢迎来到【${preset.name}】（${lvInfo.name}）！你现在操控🌙竹兰冠军黑方（后手），先看小智白方走第一步，注意看粉红色走棋轨迹哦！`,
+        `🌙 竹兰黑方 · ${lvInfo.short}`
       );
       scheduleBattleAIMove(780, true);
     } else {
       setLiveBattleCoach(
-        `欢迎来到【${preset.name}】！你现在操控☀️小智白方（先手），先走第一步吧！如果有精灵快被白吃，护盾会温柔提醒你哦！`,
-        '☀️ 小智白方先手对战'
+        `欢迎来到【${preset.name}】（${lvInfo.name}）！你现在操控☀️小智白方（先手），先走第一步吧！${lvInfo.desc}`,
+        `☀️ 小智白方 · ${lvInfo.short}`
       );
+    }
+  }
+
+  function startBattleFromPosition(fen, playerColor, customLabel) {
+    app.battleSessionId++;
+    app.battlePresetId = 'full';
+    app.battlePlayerColor = playerColor === 'b' ? 'b' : 'w';
+    saveProgress();
+
+    app.state = E.parseFEN(fen);
+    app.battleTimeline = [{ fen: E.toFEN(app.state), lastMove: null, label: customLabel || '自定义开局局面' }];
+    app.battleReviewIdx = 0;
+    app.puzzleSolved = false;
+    app.endgameOver = false;
+    app.openingCompleted = false;
+    app.selectedSq = null;
+    app.legalTargets = [];
+    app.lastMove = null;
+    app.enemyPreviewSq = null;
+    app.enemyPreviewTargets = [];
+    app.overlayArrows = [];
+    app.overlayMarks = [];
+    app.escapeHighlightSqs = [];
+    app.pendingGuardMove = null;
+    app.aiThinking = false;
+    app.battleOver = false;
+
+    el.winCard.classList.add('hidden');
+    el.blunderCard.classList.add('hidden');
+
+    renderBattleDifficulties();
+    renderBattlePresets();
+    updateBattleSideUI();
+    updateBattleToggles();
+    showView('battle');
+    updateBattleReviewUI();
+    renderBoard();
+
+    const lvInfo = getBattleDifficultyObj();
+    const mySideText = app.battlePlayerColor === 'w' ? '☀️ 小智白方' : '🌙 竹兰黑方';
+    if (app.state.turn !== app.battlePlayerColor) {
+      setLiveBattleCoach(
+        `已接入【${customLabel || '当前开局'}】！你操控${mySideText}，当前难度【${lvInfo.name}】，对手先走下一步！`,
+        `⚔️ ${lvInfo.short}实战`
+      );
+      scheduleBattleAIMove(720, false);
+    } else {
+      setLiveBattleCoach(
+        `已接入【${customLabel || '当前开局'}】！你操控${mySideText}，当前难度【${lvInfo.name}】，轮到你继续大展身手啦！`,
+        `⚔️ ${lvInfo.short}实战`
+      );
+    }
+  }
+
+  function getBattleDifficultyObj() {
+    const levels = AI.AI_LEVELS || [];
+    return levels.find((l) => l.key === app.battleDifficulty) || levels[0] || { key: 'lv1', short: '1星 启蒙', name: '🌱 1星 · 温柔启蒙', elo: '~400', desc: '' };
+  }
+
+  function renderBattleDifficulties() {
+    if (!el.battleDiffRow || !AI.AI_LEVELS) return;
+    el.battleDiffRow.innerHTML = '';
+    const cur = getBattleDifficultyObj();
+    if (el.battleDiffDesc) {
+      el.battleDiffDesc.textContent = `${cur.name} (${cur.elo})`;
+    }
+    for (const lv of AI.AI_LEVELS) {
+      const btn = document.createElement('button');
+      btn.className = `diff-chip diff-${lv.key} ${lv.key === app.battleDifficulty ? 'active' : ''}`;
+      btn.title = `${lv.name} (${lv.elo})：${lv.desc}`;
+      btn.innerHTML = `${lv.id}星<br>${lv.short.split(' ')[1] || ''}`;
+      btn.addEventListener('click', () => {
+        if (app.battleDifficulty === lv.key) return;
+        A.playSelect();
+        app.battleDifficulty = lv.key;
+        saveProgress();
+        renderBattleDifficulties();
+        setLiveBattleCoach(`已切换为【${lv.name} (${lv.elo})】！${lv.desc}`, `🎯 难度：${lv.short}`);
+      });
+      el.battleDiffRow.appendChild(btn);
     }
   }
 
@@ -1845,7 +2141,7 @@
     app.aiThinking = true;
     setTimeout(() => {
       if (sessionId !== app.battleSessionId || app.view !== 'battle' || app.battleOver) return;
-      const aiMove = AI.chooseGentleMove(E, app.state, 'gentle');
+      const aiMove = AI.chooseGentleMove(E, app.state, app.battleDifficulty);
       app.aiThinking = false;
       if (!aiMove) return;
 
@@ -2014,9 +2310,515 @@
     return app.legalTargets.find((m) => m.to.r === r && m.to.c === c) || null;
   }
 
+  // ==================== OPENING ACADEMY (ITALIAN, SPANISH, ETC. — WHITE & BLACK!) ====================
+  function getCurrentOpening() {
+    if (!OP || !OP.OPENINGS) return null;
+    return OP.OPENINGS.find((o) => o.id === app.openingId) || OP.OPENINGS[0];
+  }
+
+  function renderOpeningPicker() {
+    if (!el.openingPicker || !OP) return;
+    el.openingPicker.innerHTML = '';
+    const clears = app.progress.openingClears || {};
+    for (const op of OP.OPENINGS) {
+      const doneCur = !!clears[`${op.id}_${app.openingSide}`];
+      const btn = document.createElement('button');
+      btn.className = `opening-chip ${op.id === app.openingId ? 'active' : ''} ${doneCur ? 'done' : ''}`;
+      btn.innerHTML = `<span>${op.icon} ${op.shortName}</span><span class="opening-chip-mark">${doneCur ? '✅' : op.tag}</span>`;
+      btn.addEventListener('click', () => {
+        A.playSelect();
+        startOpening(op.id, app.openingSide, app.openingMode);
+      });
+      el.openingPicker.appendChild(btn);
+    }
+  }
+
+  function updateOpeningUI() {
+    const op = getCurrentOpening();
+    if (!op) return;
+    const isBlack = app.openingSide === 'b';
+    if (el.btnOpSideW) el.btnOpSideW.classList.toggle('active', !isBlack);
+    if (el.btnOpSideB) el.btnOpSideB.classList.toggle('active', isBlack);
+    if (el.btnOpModeGuide) el.btnOpModeGuide.classList.toggle('active', app.openingMode === 'guide');
+    if (el.btnOpModeTest) el.btnOpModeTest.classList.toggle('active', app.openingMode === 'test');
+    if (el.coachAvatar) {
+      el.coachAvatar.innerHTML = P.getPieceSVG(isBlack ? 'b' : 'w', 'q', 'pokemon');
+    }
+
+    const totalPlayerMoves = op.steps.filter((_, idx) => (idx % 2 === 0 ? 'w' : 'b') === app.openingSide).length;
+    const donePlayerMoves = op.steps.slice(0, app.openingStepIdx).filter((_, idx) => (idx % 2 === 0 ? 'w' : 'b') === app.openingSide).length;
+    if (el.openingStepBadge) {
+      el.openingStepBadge.textContent = `${op.icon} ${op.name} · 第 ${donePlayerMoves} / ${totalPlayerMoves} 步`;
+    }
+    const clears = app.progress.openingClears || {};
+    if (el.openingMasteryBadge) {
+      el.openingMasteryBadge.textContent = `⭐ 已掌握 ${Object.keys(clears).length}/${OP.OPENINGS.length * 2}`;
+    }
+    if (el.openingSanStrip) {
+      const playedSans = op.steps.slice(0, app.openingStepIdx).map((s) => s.san);
+      el.openingSanStrip.textContent = playedSans.length > 0
+        ? OP.formatMoveListSAN(playedSans)
+        : `【${op.name}】${op.summary}`;
+    }
+    if (el.microTip) {
+      el.microTip.textContent = app.openingMode === 'guide'
+        ? '📖 教练带练模式：按小教练口诀走棋，忘记了点「💡 看箭头」就有金色指引！'
+        : '🧠 盲背考核模式：没有提前提示，考考你能不能一口气零失误背完这套开局！';
+    }
+  }
+
+  function promptOpeningCurrentStep() {
+    const op = getCurrentOpening();
+    if (!op || app.openingStepIdx >= op.steps.length) return;
+    const step = op.steps[app.openingStepIdx];
+    const sideTitle = app.openingSide === 'w' ? `${op.icon} ${op.name} · 执白小智` : `${op.icon} ${op.name} · 执黑竹兰`;
+
+    if (app.openingMode === 'guide') {
+      const tip = app.openingSide === 'w' ? step.tipW : step.tipB;
+      setCoach(tip, sideTitle);
+    } else {
+      const moveNum = Math.floor(app.openingStepIdx / 2) + 1;
+      setCoach(`🧠 盲背第 ${moveNum} 回合！想想【${op.name}】这一步该派哪只小伙伴走到哪一格？（真想不起可点「💡 看箭头」）`, `${sideTitle}（盲背）`);
+    }
+  }
+
+  function showOpeningHint(fullArrow = true) {
+    if (app.view !== 'opening' || app.openingCompleted || app.aiThinking) return;
+    const op = getCurrentOpening();
+    if (!op || app.openingStepIdx >= op.steps.length) return;
+    const step = op.steps[app.openingStepIdx];
+    const expectedTurn = app.openingStepIdx % 2 === 0 ? 'w' : 'b';
+    if (expectedTurn !== app.openingSide) return;
+
+    A.playHint();
+    app.openingHintShown = true;
+    const f = E.sqToRC(step.from);
+    const t = E.sqToRC(step.to);
+    if (fullArrow) {
+      app.overlayArrows = [{ from: f, to: t, color: '#ffb703', dashed: false }];
+    }
+    selectSquare(f.r, f.c, false);
+    const tip = app.openingSide === 'w' ? step.tipW : step.tipB;
+    setCoach(`💡 开局提示（${step.san}）：${tip}`, '💡 教练画箭头啦');
+    renderBoard();
+  }
+
+  function startOpening(openingId, sideOverride, modeOverride) {
+    if (!OP) return;
+    app.openingSessionId++;
+    app.openingId = openingId || app.openingId || 'italian_piano';
+    if (sideOverride === 'w' || sideOverride === 'b') app.openingSide = sideOverride;
+    if (modeOverride === 'guide' || modeOverride === 'test') app.openingMode = modeOverride;
+
+    app.state = E.parseFEN(OP.START_FEN);
+    app.openingStepIdx = 0;
+    app.openingMistakes = 0;
+    app.openingCompleted = false;
+    app.openingHintShown = false;
+    app.selectedSq = null;
+    app.legalTargets = [];
+    app.lastMove = null;
+    app.enemyPreviewSq = null;
+    app.enemyPreviewTargets = [];
+    app.overlayArrows = [];
+    app.overlayMarks = [];
+    app.escapeHighlightSqs = [];
+    app.pendingGuardMove = null;
+    app.aiThinking = false;
+
+    el.winCard.classList.add('hidden');
+    el.blunderCard.classList.add('hidden');
+
+    renderOpeningPicker();
+    showView('opening');
+    updateOpeningUI();
+    renderBoard();
+
+    if (app.openingSide === 'b') {
+      const op = getCurrentOpening();
+      setCoach(`准备好用🌙竹兰黑方练习【${op.name}】啦！先看白方小智走出第一步...`, `${op.icon} ${op.name} · 执黑`);
+      playOpeningOpponentStep(680);
+    } else {
+      promptOpeningCurrentStep();
+      renderBoard();
+    }
+  }
+
+  function playOpeningOpponentStep(delayMs = 640) {
+    const sessionId = app.openingSessionId;
+    const op = getCurrentOpening();
+    if (!op || app.openingStepIdx >= op.steps.length) return;
+    app.aiThinking = true;
+
+    setTimeout(() => {
+      if (sessionId !== app.openingSessionId || app.view !== 'opening') return;
+      app.aiThinking = false;
+      const step = op.steps[app.openingStepIdx];
+      if (!step) return;
+      const f = E.sqToRC(step.from);
+      const t = E.sqToRC(step.to);
+      const legal = E.generateLegalMoves(app.state, app.state.turn);
+      const mv = legal.find((m) => m.from.r === f.r && m.from.c === f.c && m.to.r === t.r && m.to.c === t.c);
+      if (!mv) return;
+
+      const capSkill = mv.captured ? A.getCaptureSkill(mv.piece.color, mv.piece.type) : null;
+      app.state = E.makeMove(app.state, mv);
+      app.lastMove = {
+        from: mv.from,
+        to: mv.to,
+        color: mv.piece.color,
+        pieceType: mv.piece.type,
+        isOpponent: true,
+        isCapture: !!mv.captured,
+        skillColor: capSkill ? capSkill.color : null,
+      };
+      app.landedSq = mv.to;
+      app.openingStepIdx++;
+      app.openingHintShown = false;
+      app.overlayArrows = [];
+
+      if (mv.captured) triggerCaptureSkillFX(mv);
+      else {
+        A.playMove();
+        if (app.theme === 'pokemon') {
+          setTimeout(() => {
+            if (sessionId === app.openingSessionId && app.view === 'opening') {
+              A.playPokemonVoice(mv.piece.color, mv.piece.type);
+            }
+          }, 120);
+        }
+      }
+
+      updateOpeningUI();
+      renderBoard();
+
+      if (app.openingStepIdx >= op.steps.length) {
+        completeOpeningDrill();
+      } else {
+        promptOpeningCurrentStep();
+        renderBoard();
+      }
+    }, delayMs);
+  }
+
+  function handleOpeningPlayerMove(move) {
+    if (app.openingCompleted || app.aiThinking) return;
+    const op = getCurrentOpening();
+    if (!op || app.openingStepIdx >= op.steps.length) return;
+    const step = op.steps[app.openingStepIdx];
+    const fromSq = E.rcToSq(move.from.r, move.from.c);
+    const toSq = E.rcToSq(move.to.r, move.to.c);
+
+    if (fromSq !== step.from || toSq !== step.to) {
+      app.openingMistakes++;
+      app.wrongSq = move.from;
+      app.selectedSq = null;
+      app.legalTargets = [];
+      A.playGentleBounce();
+      const targetPiece = app.state.board[E.sqToRC(step.from).r][E.sqToRC(step.from).c];
+      const pName = targetPiece ? P.getPokemonShort(targetPiece.color, targetPiece.type, app.theme) : '小伙伴';
+      if (app.openingMode === 'guide') {
+        setCoach(`这步不是【${op.name}】的主线哦！再试试看：把【${pName}】走到 ${step.to}（${step.san}），点「💡 看箭头」可以直接看提示！`, '🌟 差一点点');
+      } else {
+        setCoach(`咦，这步偏离【${op.name}】棋谱啦！再回忆一下下一步该派【${pName}】去哪一格？（实在忘啦可点「💡 看箭头」）`, '🧠 盲背小提醒');
+      }
+      renderBoard();
+      setTimeout(() => {
+        app.wrongSq = null;
+        renderBoard();
+      }, 480);
+      return;
+    }
+
+    // Correct opening book move!
+    app.selectedSq = null;
+    app.legalTargets = [];
+    app.overlayArrows = [];
+    app.openingHintShown = false;
+
+    const capSkill = move.captured ? A.getCaptureSkill(move.piece.color, move.piece.type) : null;
+    app.state = E.makeMove(app.state, move);
+    app.lastMove = {
+      from: move.from,
+      to: move.to,
+      color: move.piece.color,
+      pieceType: move.piece.type,
+      isOpponent: false,
+      isCapture: !!move.captured,
+      skillColor: capSkill ? capSkill.color : null,
+    };
+    app.landedSq = move.to;
+    app.openingStepIdx++;
+
+    if (move.captured) triggerCaptureSkillFX(move);
+    else A.playMove();
+
+    updateOpeningUI();
+    renderBoard();
+
+    if (app.openingStepIdx >= op.steps.length) {
+      completeOpeningDrill();
+    } else {
+      setCoach(`走得漂亮（${step.san}）！看对手按照经典棋谱怎么回应...`, '✨ 精准命中');
+      playOpeningOpponentStep(move.captured ? 1050 : 620);
+    }
+  }
+
+  function completeOpeningDrill() {
+    const op = getCurrentOpening();
+    if (!op) return;
+    app.openingCompleted = true;
+    const clearKey = `${op.id}_${app.openingSide}`;
+    if (!app.progress.openingClears) app.progress.openingClears = {};
+    const firstClear = !app.progress.openingClears[clearKey];
+    app.progress.openingClears[clearKey] = true;
+    saveProgress();
+    updateTopBar();
+    renderOpeningPicker();
+    updateOpeningUI();
+
+    A.playWin();
+    launchConfetti();
+
+    const sideLabel = app.openingSide === 'w' ? '执白小智' : '执黑竹兰';
+    const perfectBadge = app.openingMistakes === 0
+      ? (app.openingMode === 'test' ? '🏆 零失误完美盲背通关！' : '🌟 零失误一气呵成！')
+      : `👏 顺利练完（共纠正 ${app.openingMistakes} 次）`;
+
+    el.winHeadline.textContent = `🎉 学会【${op.icon} ${op.name}（${sideLabel}）】啦！`;
+    el.winSub.textContent = `${perfectBadge}${firstClear ? ' · 获得 1 颗开局星星 ⭐' : ''}`;
+    el.btnWinNext.textContent = '⚔️ 从此局面和 AI 实战 ➔';
+    el.winCard.classList.remove('hidden');
+    setCoach(
+      `太棒啦！你已经完整摆出了【${op.name}（${sideLabel}）】！点「⚔️ 从此局面和 AI 实战」可以直接用刚摆好的阵型继续下完这盘棋哦！`,
+      '🏆 开局通关'
+    );
+  }
+
+  // ==================== FREE BOARD / OPENING RECITATION MODE (PLAY BOTH WHITE & BLACK!) ====================
+  function startFreeBoard(flippedOverride = false) {
+    if (!OP) return;
+    app.freeFlipped = !!flippedOverride;
+    app.state = E.parseFEN(OP.START_FEN);
+    app.freeTimeline = [{ fen: E.toFEN(app.state), lastMove: null, san: null, uci: null, label: '初始盘面' }];
+    app.freeReviewIdx = 0;
+    app.freeLastDetectedName = '';
+    app.selectedSq = null;
+    app.legalTargets = [];
+    app.lastMove = null;
+    app.enemyPreviewSq = null;
+    app.enemyPreviewTargets = [];
+    app.overlayArrows = [];
+    app.overlayMarks = [];
+    app.escapeHighlightSqs = [];
+    app.pendingGuardMove = null;
+    app.aiThinking = false;
+
+    el.winCard.classList.add('hidden');
+    el.blunderCard.classList.add('hidden');
+
+    showView('free');
+    updateFreeUI();
+    renderBoard();
+    setCoach(
+      '欢迎来到【自由摆棋】！这里黑白两方都由你自己走，可以尽情背诵并摆出意大利开局、西班牙开局，或者和爸爸一人一边面对面对弈哦！',
+      '🎨 自由摆棋 · 背谱助手'
+    );
+  }
+
+  function updateFreeUI() {
+    if (app.view !== 'free') return;
+    const maxIdx = Math.max(0, app.freeTimeline.length - 1);
+    const curIdx = Math.min(app.freeReviewIdx, maxIdx);
+    const reviewing = curIdx < maxIdx;
+    const curState = getDisplayedState() || app.state;
+    const turnW = curState.turn === 'w';
+
+    if (el.freeTurnPill) {
+      el.freeTurnPill.classList.toggle('turn-b', !turnW);
+      el.freeTurnPill.textContent = turnW ? '☀️ 当前轮到：白方小智走' : '🌙 当前轮到：黑方竹兰走';
+    }
+    if (el.coachAvatar) {
+      el.coachAvatar.innerHTML = P.getPieceSVG(turnW ? 'w' : 'b', 'q', 'pokemon');
+    }
+
+    const slice = app.freeTimeline.slice(1, curIdx + 1);
+    const sans = slice.map((x) => x.san).filter(Boolean);
+    const ucis = slice.map((x) => x.uci).filter(Boolean);
+    const detected = OP ? OP.detectOpening(ucis) : null;
+
+    if (el.freeDetectBox) {
+      el.freeDetectBox.classList.toggle('matched', !!detected);
+      el.freeDetectBox.textContent = detected
+        ? `🎉 实时认出开局：${detected.icon} ${detected.name}`
+        : '📖 棋谱识别：自由摆棋中（试试自己摆出意大利或西班牙开局！）';
+    }
+    if (el.freeSanStrip) {
+      el.freeSanStrip.textContent = sans.length > 0
+        ? OP.formatMoveListSAN(sans)
+        : '（还没有走棋，黑白两方都可以自己摆哦）';
+    }
+
+    if (el.btnFreeUndo) el.btnFreeUndo.disabled = maxIdx <= 0;
+    if (el.btnFreeBack) el.btnFreeBack.disabled = curIdx <= 0;
+    if (el.btnFreeForward) el.btnFreeForward.disabled = !reviewing;
+    if (el.btnFreeLive) el.btnFreeLive.classList.toggle('hidden', !reviewing);
+
+    if (el.freeReviewStatus) {
+      el.freeReviewStatus.classList.toggle('reviewing', reviewing);
+      if (reviewing) {
+        const entry = app.freeTimeline[curIdx];
+        el.freeReviewStatus.textContent = `👀 回看第 ${curIdx} / ${maxIdx} 步：${entry ? entry.label : ''}`;
+      } else {
+        const latest = app.freeTimeline[maxIdx];
+        el.freeReviewStatus.textContent = maxIdx === 0
+          ? '🎨 第 0 步 · 黑白都能自己走，随时悔棋重摆'
+          : `🎨 共摆 ${maxIdx} 步 · 最新：${latest ? latest.label : ''}`;
+      }
+    }
+    if (el.microTip) {
+      el.microTip.textContent = '💡 背棋谱秘籍：黑白全由你控制！点「↩️ 悔一步」随时重摆，点「🔄 翻转视角」还能切到黑方视角练习！';
+    }
+  }
+
+  function handleFreeMove(move) {
+    if (isReviewingFree()) {
+      A.playGentleBounce();
+      setCoach('👀 正在回看之前的步骤，点绿色按钮「⏩ 回到最新一步」就能继续往下摆啦！', '🎨 自由摆棋');
+      return;
+    }
+
+    const san = OP ? OP.moveToSAN(E, app.state, move) : '';
+    const uci = E.rcToSq(move.from.r, move.from.c) + E.rcToSq(move.to.r, move.to.c);
+    const capSkill = move.captured ? A.getCaptureSkill(move.piece.color, move.piece.type) : null;
+
+    app.selectedSq = null;
+    app.legalTargets = [];
+    app.overlayArrows = [];
+    app.overlayMarks = [];
+    app.enemyPreviewSq = null;
+    app.enemyPreviewTargets = [];
+
+    app.state = E.makeMove(app.state, move);
+    const plyNum = app.freeTimeline.length;
+    const moveRecord = {
+      from: move.from,
+      to: move.to,
+      color: move.piece.color,
+      pieceType: move.piece.type,
+      isOpponent: move.piece.color === 'b',
+      isCapture: !!move.captured,
+      skillColor: capSkill ? capSkill.color : null,
+    };
+    app.lastMove = moveRecord;
+    app.landedSq = move.to;
+    app.freeTimeline.push({
+      fen: E.toFEN(app.state),
+      lastMove: moveRecord,
+      san,
+      uci,
+      label: formatMoveLabel(move, plyNum),
+    });
+    app.freeReviewIdx = app.freeTimeline.length - 1;
+
+    if (move.captured) {
+      triggerCaptureSkillFX(move);
+    } else {
+      A.playMove();
+      if (app.theme === 'pokemon') {
+        setTimeout(() => {
+          if (app.view === 'free') A.playPokemonVoice(move.piece.color, move.piece.type);
+        }, 100);
+      }
+    }
+
+    // Real-time Opening Recognition cheer!
+    const ucis = app.freeTimeline.slice(1).map((x) => x.uci);
+    const detected = OP ? OP.detectOpening(ucis) : null;
+
+    if (E.isCheckmate(app.state)) {
+      const winner = move.piece.color === 'w' ? '☀️ 小智白方' : '🌙 竹兰黑方';
+      A.playWin();
+      launchConfetti();
+      setCoach(`🏆 将死！${winner}赢得了这盘自由摆棋！可以点「↩️ 悔一步」复盘研究，或点「🔄 重摆」再来！`, '🏆 将死啦');
+    } else if (E.isStalemate(app.state)) {
+      setCoach('🤝 逼和平局啦！点「↩️ 悔一步」可以退回去换一步试试！', '🤝 平局');
+    } else if (detected && detected.name !== app.freeLastDetectedName) {
+      app.freeLastDetectedName = detected.name;
+      setCoach(`🎉 哇！你亲手摆出了【${detected.icon} ${detected.name}】！记忆力超棒，继续往下摆吧！`, '📖 认出经典开局啦');
+    } else if (E.isInCheck(app.state.board, app.state.turn)) {
+      const victim = app.state.turn === 'w' ? '小智国王' : '竹兰国王';
+      setCoach(`⚠️ 将军！现在轮到${victim}解除将军啦！`, '⚠️ 将军');
+    } else {
+      const nextSide = app.state.turn === 'w' ? '☀️ 白方小智' : '🌙 黑方竹兰';
+      setCoach(`刚走了 ${san}！现在轮到 ${nextSide} 走棋，继续摆下一手吧！`, '🎨 自由摆棋');
+    }
+
+    updateFreeUI();
+    renderBoard();
+  }
+
+  function undoFreeMove() {
+    if (app.view !== 'free' || app.freeTimeline.length <= 1) {
+      A.playGentleBounce();
+      return;
+    }
+    A.playSelect();
+    // If reviewing earlier step, truncate cleanly from current view or just pop last ply
+    if (isReviewingFree()) {
+      app.freeTimeline = app.freeTimeline.slice(0, app.freeReviewIdx + 1);
+    } else {
+      app.freeTimeline.pop();
+    }
+    app.freeReviewIdx = app.freeTimeline.length - 1;
+    const latest = app.freeTimeline[app.freeReviewIdx];
+    app.state = E.parseFEN(latest.fen);
+    app.lastMove = latest.lastMove;
+    app.selectedSq = null;
+    app.legalTargets = [];
+    app.overlayArrows = [];
+    app.overlayMarks = [];
+    const ucis = app.freeTimeline.slice(1).map((x) => x.uci);
+    const det = OP ? OP.detectOpening(ucis) : null;
+    app.freeLastDetectedName = det ? det.name : '';
+
+    updateFreeUI();
+    renderBoard();
+    setCoach('↩️ 已经撤回上一步啦，重新摆出你想练的那一招吧！', '↩️ 撤回成功');
+  }
+
+  function stepFreeReview(delta) {
+    if (app.view !== 'free' || app.freeTimeline.length <= 1) return;
+    const maxIdx = app.freeTimeline.length - 1;
+    const nextIdx = Math.max(0, Math.min(maxIdx, app.freeReviewIdx + delta));
+    if (nextIdx === app.freeReviewIdx) {
+      A.playGentleBounce();
+      return;
+    }
+    A.playSelect();
+    app.freeReviewIdx = nextIdx;
+    app.selectedSq = null;
+    app.legalTargets = [];
+    updateFreeUI();
+    renderBoard();
+  }
+
+  function jumpToLiveFree() {
+    if (app.view !== 'free' || !isReviewingFree()) return;
+    A.playSelect();
+    app.freeReviewIdx = app.freeTimeline.length - 1;
+    app.selectedSq = null;
+    app.legalTargets = [];
+    updateFreeUI();
+    renderBoard();
+    setCoach('回到最新一步啦，继续摆下一手吧！', '🎨 自由摆棋');
+  }
+
   function executePlayerMove(move) {
     if (app.view === 'puzzle') handlePuzzleMove(move);
     else if (app.view === 'endgame') handleEndgamePlayerMove(move);
+    else if (app.view === 'opening') handleOpeningPlayerMove(move);
+    else if (app.view === 'free') handleFreeMove(move);
     else if (app.view === 'battle') handleBattlePlayerMove(move);
   }
 
@@ -2025,12 +2827,18 @@
     if (!app.state || app.aiThinking || app.pendingGuardMove) return;
     if (app.view === 'puzzle' && app.puzzleSolved) return;
     if (app.view === 'endgame' && app.endgameOver) return;
+    if (app.view === 'opening' && app.openingCompleted) return;
     if (app.view === 'battle' && app.battleOver) return;
 
     // Strictly block moving/undoing while stepping back through battle history!
     if (isReviewingBattle()) {
       A.playGentleBounce();
       setCoach('👀 现在正在回看历史走法哦，不能在这里悔棋！点绿色按钮「⏩ 回到当前最新局面继续下棋」就能继续啦！', '🔍 回看模式（不可悔棋）');
+      return;
+    }
+    if (isReviewingFree()) {
+      A.playGentleBounce();
+      setCoach('👀 正在回看之前的摆棋步骤！点绿色按钮「⏩ 回到最新一步继续摆棋」，或点「↩️ 悔一步」从这里改走法！', '🔍 回看模式');
       return;
     }
 
@@ -2143,7 +2951,7 @@
   function renderBoard() {
     const viewState = getDisplayedState();
     if (!viewState) return;
-    const reviewing = isReviewingBattle();
+    const reviewing = isReviewingAny();
     const flipped = isBoardFlipped();
     const myColor = getPlayerColor();
     const activeLastMove = getDisplayedLastMove();
@@ -2200,6 +3008,16 @@
         const t = E.sqToRC(puzzle.hintTarget);
         hintFromKey = `${f.r},${f.c}`;
         if (app.hintStage >= 2) hintToKey = `${t.r},${t.c}`;
+      }
+    } else if (app.view === 'opening' && !app.openingCompleted && !app.aiThinking) {
+      const op = getCurrentOpening();
+      const step = op && op.steps[app.openingStepIdx];
+      const expectedTurn = app.openingStepIdx % 2 === 0 ? 'w' : 'b';
+      if (step && expectedTurn === app.openingSide && (app.openingMode === 'guide' || app.openingHintShown)) {
+        const f = E.sqToRC(step.from);
+        const t = E.sqToRC(step.to);
+        hintFromKey = `${f.r},${f.c}`;
+        if (app.openingHintShown) hintToKey = `${t.r},${t.c}`;
       }
     }
 

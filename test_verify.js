@@ -5,6 +5,7 @@
 const assert = require('assert');
 const E = require('./js/engine.js');
 const { WORLDS } = require('./js/puzzles.js');
+const OP = require('./js/openings.js');
 const AI = require('./js/ai.js');
 
 let totalChecked = 0;
@@ -80,15 +81,51 @@ for (const world of WORLDS) {
   }
 }
 
-console.log('\n=== Verifying GentleAI presets ===');
+console.log('\n=== Verifying GentleAI presets & 5 Difficulty Tiers ===');
 for (const preset of AI.PRESET_BATTLES) {
   const st = E.parseFEN(preset.fen);
   const wMoves = E.generateLegalMoves(st, 'w');
   check(wMoves.length > 0, `Preset ${preset.id}: no white moves`);
   const afterW = E.makeMove(st, wMoves[0]);
-  const aiMove = AI.chooseGentleMove(E, afterW, 'gentle');
-  check(!!aiMove, `Preset ${preset.id}: AI failed to pick a move`);
-  console.log(`  ✓ Preset [${preset.id}] (${preset.name}): ${wMoves.length} opening moves, AI reply ok`);
+  for (const lv of AI.AI_LEVELS) {
+    const aiMove = AI.chooseGentleMove(E, afterW, lv.key);
+    check(!!aiMove, `Preset ${preset.id} (${lv.key}): AI failed to pick a move`);
+  }
+  console.log(`  ✓ Preset [${preset.id}] (${preset.name}): ${wMoves.length} opening moves, all 5 AI levels ok`);
+}
+
+// Verify Lv.4 & Lv.5 find forced Queen-sacrifice Mate-in-2 (Morphy Opera Mate: 1.Qb8+! Nxb8 2.Rd8#)
+const operaSt = E.parseFEN('4kb1r/p2n1ppp/4q3/4p1B1/4P3/1Q6/PPP2PPP/2KR3R w k - 1 16');
+for (const lvKey of ['lv4', 'lv5']) {
+  const mv = AI.chooseGentleMove(E, operaSt, lvKey);
+  const uci = mv ? E.rcToSq(mv.from.r, mv.from.c) + E.rcToSq(mv.to.r, mv.to.c) : 'null';
+  check(uci === 'b3b8', `AI ${lvKey} failed Morphy Mate-in-2 (got ${uci}, expected b3b8)`);
+  console.log(`  ✓ AI [${lvKey}] solved forced Mate-in-2 (${uci}!)`);
+}
+
+console.log('\n=== Verifying all 8 Openings & Live Opening Recognizer ===');
+for (const op of OP.OPENINGS) {
+  let st = E.parseFEN(OP.START_FEN);
+  const ucis = [];
+  const sans = [];
+  for (let i = 0; i < op.steps.length; i++) {
+    const s = op.steps[i];
+    const f = E.sqToRC(s.from);
+    const t = E.sqToRC(s.to);
+    const mv = E.generateLegalMoves(st, st.turn).find(
+      (m) => m.from.r === f.r && m.from.c === f.c && m.to.r === t.r && m.to.c === t.c
+    );
+    check(!!mv, `Opening ${op.id} step ${i} (${s.from}->${s.to}) is illegal!`);
+    if (!mv) break;
+    const san = OP.moveToSAN(E, st, mv);
+    check(san === s.san, `Opening ${op.id} step ${i}: SAN mismatch (got ${san}, expected ${s.san})`);
+    ucis.push(s.from + s.to);
+    sans.push(san);
+    st = E.makeMove(st, mv);
+  }
+  const det = OP.detectOpening(ucis);
+  check(!!det, `Opening ${op.id}: detectOpening returned null!`);
+  console.log(`  ✓ Opening [${op.id}] (${op.name}): ${op.steps.length} plies verified -> "${det ? det.name : 'NONE'}"`);
 }
 
 console.log('\n=== Verifying Endgame Checkmate Drills ===');

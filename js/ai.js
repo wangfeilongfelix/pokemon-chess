@@ -1,9 +1,52 @@
 /**
- * GentleAI — Kid-friendly Battle Rival + Interactive Checkmate Endgame Trainer
- * (Double Rook, Single Queen, Single Rook checkmate drills with smart king AI & step-by-step hints!)
+ * GentleAI — 5-Tier Chess AI (Lv.1 Kid Beginner -> Lv.5 Club Champion for Parents!)
+ * + Opening Book + Alpha-Beta Search + Capture Quiescence + Interactive Checkmate Endgame Trainer
  */
 (function (root) {
   'use strict';
+
+  const AI_LEVELS = [
+    {
+      id: 1,
+      key: 'lv1',
+      short: '1星 启蒙',
+      name: '🌱 1星 · 温柔启蒙',
+      elo: '~400',
+      desc: '最温柔的陪伴档，会偶尔留机会给小朋友抓子，建立自信！',
+    },
+    {
+      id: 2,
+      key: 'lv2',
+      short: '2星 进阶',
+      name: '🐥 2星 · 开心进阶',
+      elo: '~700',
+      desc: '基本不白送子，会看一步吃子与一步杀，适合刚学完基本走法！',
+    },
+    {
+      id: 3,
+      key: 'lv3',
+      short: '3星 切磋',
+      name: '⭐ 3星 · 认真切磋',
+      elo: '~1000',
+      desc: '2层战术搜索 + 中心开局，适合练意大利/西班牙开局实战！',
+    },
+    {
+      id: 4,
+      key: 'lv4',
+      short: '4星 高手',
+      name: '🔥 4星 · 战术高手',
+      elo: '~1300',
+      desc: '3层 Alpha-Beta + 经典开局库 + 战术抓漏，已经很有挑战啦！',
+    },
+    {
+      id: 5,
+      key: 'lv5',
+      short: '5星 冠军',
+      name: '👑 5星 · 冠军竹兰',
+      elo: '~1600',
+      desc: '4层迭代加深 + 静默吃子搜索 + 开局库，爸爸也能畅快对战！',
+    },
+  ];
 
   const PRESET_BATTLES = [
     {
@@ -75,52 +118,450 @@
     },
   ];
 
-  function chooseGentleMove(engine, state, difficulty = 'gentle') {
+  // ==================== CLASSICAL OPENING BOOK (FOR LV.3–LV.5) ====================
+  // Keys are first 3 FEN tokens: "<placement> <turn> <castling>"
+  const OPENING_BOOK = {
+    // Move 1 White
+    'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq': ['e2e4', 'e2e4', 'd2d4'],
+    // Move 1 Black vs 1.e4 (Italian/Spanish/Sicilian/French)
+    'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq': ['e7e5', 'e7e5', 'c7c5', 'e7e6'],
+    // Move 1 Black vs 1.d4
+    'rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq': ['d7d5', 'g8f6'],
+    // Move 2 White vs 1.e4 e5
+    'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq': ['g1f3'],
+    // Move 2 Black vs 1.e4 e5 2.Nf3
+    'rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq': ['b8c6', 'b8c6', 'g8f6'],
+    // Move 3 White vs 1.e4 e5 2.Nf3 Nc6 (Italian, Spanish, Scotch, Four Knights)
+    'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq': ['f1c4', 'f1b5', 'd2d4', 'b1c3'],
+    // Move 3 Black vs Italian 3.Bc4 (Giuoco Piano / Two Knights)
+    'r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq': ['f8c5', 'g8f6'],
+    // Move 4 White vs Italian 3...Bc5
+    'r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq': ['c2c3', 'd2d3', 'e1g1'],
+    // Move 4 Black vs Italian 4.c3
+    'r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/2P2N2/PP1P1PPP/RNBQK2R b KQkq': ['g8f6'],
+    // Move 4 Black vs Italian 4.d3
+    'r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/3P1N2/PPP2PPP/RNBQK2R b KQkq': ['g8f6', 'd7d6'],
+    // Move 4 Black vs Italian 4.O-O
+    'r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQ1RK1 b kq': ['g8f6'],
+    // Move 4 White vs Two Knights 3...Nf6
+    'r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq': ['d2d3', 'b1c3'],
+    // Move 3 Black vs Spanish 3.Bb5 (Morphy / Berlin)
+    'r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R b KQkq': ['a7a6', 'a7a6', 'g8f6'],
+    // Move 4 White vs Spanish 3...a6
+    'r1bqkbnr/1ppp1ppp/p1n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq': ['b5a4'],
+    // Move 4 Black vs Spanish 4.Ba4
+    'r1bqkbnr/1ppp1ppp/p1n5/4p3/B3P3/5N2/PPPP1PPP/RNBQK2R b KQkq': ['g8f6'],
+    // Move 5 White vs Spanish 4...Nf6
+    'r1bqkb1r/1ppp1ppp/p1n2n2/4p3/B3P3/5N2/PPPP1PPP/RNBQK2R w KQkq': ['e1g1'],
+    // Move 5 Black vs Spanish 5.O-O
+    'r1bqkb1r/1ppp1ppp/p1n2n2/4p3/B3P3/5N2/PPPP1PPP/RNBQ1RK1 b kq': ['f8e7'],
+    // Move 2 White vs Sicilian 1...c5
+    'rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR w KQkq': ['g1f3'],
+    // Move 2 Black vs Sicilian 2.Nf3
+    'rnbqkbnr/pp1ppppp/8/2p5/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq': ['d7d6', 'b8c6'],
+    // Move 2 White vs 1.d4 d5
+    'rnbqkbnr/ppp1pppp/8/3p4/3P4/8/PPP1PPPP/RNBQKBNR w KQkq': ['c2c4', 'g1f3'],
+    // Move 2 Black vs Queen's Gambit 2.c4
+    'rnbqkbnr/ppp1pppp/8/3p4/2PP4/8/PP2PPPP/RNBQKBNR b KQkq': ['e7e6', 'c7c6'],
+  };
+
+  // ==================== CENTIPAWN EVALUATION & PIECE-SQUARE TABLES ====================
+  const CP_VALUES = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 20000 };
+
+  // Tables from White's perspective (row 0 = rank 8, row 7 = rank 1)
+  const PST_P = [
+    [ 0,  0,  0,  0,  0,  0,  0,  0],
+    [50, 50, 50, 50, 50, 50, 50, 50],
+    [10, 10, 20, 30, 30, 20, 10, 10],
+    [ 5,  5, 10, 26, 26, 10,  5,  5],
+    [ 0,  0,  0, 24, 24,  0,  0,  0],
+    [ 5, -5,-10,  4,  4,-10, -5,  5],
+    [ 5, 10, 10,-20,-20, 10, 10,  5],
+    [ 0,  0,  0,  0,  0,  0,  0,  0],
+  ];
+
+  const PST_N = [
+    [-50,-40,-30,-30,-30,-30,-40,-50],
+    [-40,-20,  0,  0,  0,  0,-20,-40],
+    [-30,  0, 12, 16, 16, 12,  0,-30],
+    [-30,  6, 16, 22, 22, 16,  6,-30],
+    [-30,  0, 16, 22, 22, 16,  0,-30],
+    [-30,  6, 14, 16, 16, 14,  6,-30],
+    [-40,-20,  0,  5,  5,  0,-20,-40],
+    [-50,-40,-30,-30,-30,-30,-40,-50],
+  ];
+
+  const PST_B = [
+    [-20,-10,-10,-10,-10,-10,-10,-20],
+    [-10,  0,  0,  0,  0,  0,  0,-10],
+    [-10,  0,  6, 10, 10,  6,  0,-10],
+    [-10,  8,  6, 12, 12,  6,  8,-10],
+    [-10,  0, 14, 12, 12, 14,  0,-10],
+    [-10, 10, 10, 10, 10, 10, 10,-10],
+    [-10,  6,  0,  0,  0,  0,  6,-10],
+    [-20,-10,-10,-10,-10,-10,-10,-20],
+  ];
+
+  const PST_R = [
+    [ 0,  0,  0,  0,  0,  0,  0,  0],
+    [ 6, 12, 12, 12, 12, 12, 12,  6],
+    [-5,  0,  0,  0,  0,  0,  0, -5],
+    [-5,  0,  0,  0,  0,  0,  0, -5],
+    [-5,  0,  0,  0,  0,  0,  0, -5],
+    [-5,  0,  0,  0,  0,  0,  0, -5],
+    [-5,  0,  0,  0,  0,  0,  0, -5],
+    [ 0,  0,  2,  8,  8,  4,  0,  0],
+  ];
+
+  const PST_Q = [
+    [-20,-10,-10, -5, -5,-10,-10,-20],
+    [-10,  0,  0,  0,  0,  0,  0,-10],
+    [-10,  0,  5,  5,  5,  5,  0,-10],
+    [ -5,  0,  5,  5,  5,  5,  0, -5],
+    [  0,  0,  5,  5,  5,  5,  0, -5],
+    [-10,  5,  5,  5,  5,  5,  0,-10],
+    [-10,  0,  5,  0,  0,  0,  0,-10],
+    [-20,-10,-10, -5, -5,-10,-10,-20],
+  ];
+
+  const PST_K_MID = [
+    [-30,-40,-40,-50,-50,-40,-40,-30],
+    [-30,-40,-40,-50,-50,-40,-40,-30],
+    [-30,-40,-40,-50,-50,-40,-40,-30],
+    [-30,-40,-40,-50,-50,-40,-40,-30],
+    [-20,-30,-30,-40,-40,-30,-30,-20],
+    [-10,-20,-20,-20,-20,-20,-20,-10],
+    [ 20, 20,  0,  0,  0,  0, 20, 20],
+    [ 20, 32, 12,  0,  0, 10, 34, 20],
+  ];
+
+  const PST_K_END = [
+    [-40,-25,-20,-15,-15,-20,-25,-40],
+    [-25,-10,  0,  5,  5,  0,-10,-25],
+    [-20,  0, 15, 20, 20, 15,  0,-20],
+    [-15,  5, 20, 28, 28, 20,  5,-15],
+    [-15,  5, 20, 28, 28, 20,  5,-15],
+    [-20,  0, 15, 20, 20, 15,  0,-20],
+    [-25,-10,  0,  5,  5,  0,-10,-25],
+    [-40,-25,-20,-15,-15,-20,-25,-40],
+  ];
+
+  function evaluatePosition(board, colorToMove) {
+    let score = 0; // positive = White advantage
+    let wBishops = 0;
+    let bBishops = 0;
+    let nonPawnMat = 0;
+    const wPawnCols = new Int8Array(8);
+    const bPawnCols = new Int8Array(8);
+    let wkR = 7, wkC = 4, bkR = 0, bkC = 4;
+
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const p = board[r][c];
+        if (!p) continue;
+        if (p.type !== 'p' && p.type !== 'k') nonPawnMat += CP_VALUES[p.type];
+        if (p.type === 'p') {
+          if (p.color === 'w') wPawnCols[c]++;
+          else bPawnCols[c]++;
+        } else if (p.type === 'b') {
+          if (p.color === 'w') wBishops++;
+          else bBishops++;
+        } else if (p.type === 'k') {
+          if (p.color === 'w') { wkR = r; wkC = c; }
+          else { bkR = r; bkC = c; }
+        }
+      }
+    }
+
+    const isEndgame = nonPawnMat <= 2600;
+
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const p = board[r][c];
+        if (!p) continue;
+        const isW = p.color === 'w';
+        const tr = isW ? r : 7 - r;
+        let val = CP_VALUES[p.type];
+
+        if (p.type === 'p') val += PST_P[tr][c];
+        else if (p.type === 'n') val += PST_N[tr][c];
+        else if (p.type === 'b') val += PST_B[tr][c];
+        else if (p.type === 'r') {
+          val += PST_R[tr][c];
+          // Bonus for rook on open / semi-open file!
+          const ownP = isW ? wPawnCols[c] : bPawnCols[c];
+          const oppP = isW ? bPawnCols[c] : wPawnCols[c];
+          if (ownP === 0) val += oppP === 0 ? 18 : 10;
+        } else if (p.type === 'q') val += PST_Q[tr][c];
+        else if (p.type === 'k') val += isEndgame ? PST_K_END[tr][c] : PST_K_MID[tr][c];
+
+        score += isW ? val : -val;
+      }
+    }
+
+    // Bishop pair bonus
+    if (wBishops >= 2) score += 30;
+    if (bBishops >= 2) score -= 30;
+
+    // Middlegame castled king pawn shield bonus
+    if (!isEndgame) {
+      if (wkR === 7 && (wkC >= 6 || wkC <= 2)) {
+        for (let dc = -1; dc <= 1; dc++) {
+          const fc = wkC + dc;
+          if (fc >= 0 && fc < 8 && board[6][fc] && board[6][fc].color === 'w' && board[6][fc].type === 'p') {
+            score += 14;
+          }
+        }
+      }
+      if (bkR === 0 && (bkC >= 6 || bkC <= 2)) {
+        for (let dc = -1; dc <= 1; dc++) {
+          const fc = bkC + dc;
+          if (fc >= 0 && fc < 8 && board[1][fc] && board[1][fc].color === 'b' && board[1][fc].type === 'p') {
+            score -= 14;
+          }
+        }
+      }
+    }
+
+    return colorToMove === 'w' ? score : -score;
+  }
+
+  function scoreMoveOrder(mv) {
+    let s = 0;
+    if (mv.captured) {
+      // MVV-LVA: Most Valuable Victim - Least Valuable Attacker
+      s += 10000 + CP_VALUES[mv.captured.type] * 10 - CP_VALUES[mv.piece.type];
+    }
+    if (mv.promotion) s += 8000 + CP_VALUES[mv.promotion];
+    if (mv.isCastle) s += 500;
+    const centerDist = Math.abs(mv.to.r - 3.5) + Math.abs(mv.to.c - 3.5);
+    s += Math.round((7 - centerDist) * 8);
+    return s;
+  }
+
+  function orderMoves(moves, pvMoveKey) {
+    return moves.slice().sort((a, b) => {
+      if (pvMoveKey) {
+        const ka = `${a.from.r}${a.from.c}${a.to.r}${a.to.c}${a.promotion || ''}`;
+        const kb = `${b.from.r}${b.from.c}${b.to.r}${b.to.c}${b.promotion || ''}`;
+        if (ka === pvMoveKey) return -1;
+        if (kb === pvMoveKey) return 1;
+      }
+      return scoreMoveOrder(b) - scoreMoveOrder(a);
+    });
+  }
+
+  function pickBookMove(engine, state) {
+    const fenParts = engine.toFEN(state).split(' ');
+    const key = `${fenParts[0]} ${fenParts[1]} ${fenParts[2]}`;
+    const list = OPENING_BOOK[key];
+    if (!list || list.length === 0) return null;
+    const uci = list[Math.floor(Math.random() * list.length)];
+    const from = engine.sqToRC(uci.slice(0, 2));
+    const to = engine.sqToRC(uci.slice(2, 4));
+    const moves = engine.generateLegalMoves(state, state.turn);
+    return moves.find((m) => m.from.r === from.r && m.from.c === from.c && m.to.r === to.r && m.to.c === to.c) || null;
+  }
+
+  function normalizeLevel(difficulty) {
+    if (typeof difficulty === 'number') return Math.max(1, Math.min(5, Math.round(difficulty)));
+    if (difficulty === 'lv1' || difficulty === 'gentle') return 1;
+    if (difficulty === 'lv2' || difficulty === 'normal') return 2;
+    if (difficulty === 'lv3') return 3;
+    if (difficulty === 'lv4') return 4;
+    if (difficulty === 'lv5') return 5;
+    return 1;
+  }
+
+  function searchBestMove(engine, state, maxDepth, qMaxDepth, timeBudgetMs, jitterCp) {
+    const deadline = Date.now() + timeBudgetMs;
+    let timedOut = false;
+    let nodes = 0;
+
+    function quiesce(st, alpha, beta, qDepth) {
+      nodes++;
+      if ((nodes & 255) === 0 && Date.now() > deadline) {
+        timedOut = true;
+        return alpha;
+      }
+      const standPat = evaluatePosition(st.board, st.turn);
+      if (standPat >= beta) return beta;
+      if (standPat > alpha) alpha = standPat;
+      if (qDepth <= 0) return alpha;
+
+      const moves = engine.generateLegalMoves(st, st.turn);
+      const tactical = moves.filter((m) => m.captured || m.promotion);
+      if (tactical.length === 0) return alpha;
+      const ordered = orderMoves(tactical, null);
+
+      for (const mv of ordered) {
+        // Delta pruning for clearly hopeless captures
+        if (mv.captured && !mv.promotion && standPat + CP_VALUES[mv.captured.type] + 180 < alpha) {
+          continue;
+        }
+        const next = engine.makeMove(st, mv);
+        const val = -quiesce(next, -beta, -alpha, qDepth - 1);
+        if (timedOut) return alpha;
+        if (val >= beta) return beta;
+        if (val > alpha) alpha = val;
+      }
+      return alpha;
+    }
+
+    function negamax(st, depth, alpha, beta, ply) {
+      nodes++;
+      if ((nodes & 255) === 0 && Date.now() > deadline) {
+        timedOut = true;
+        return 0;
+      }
+      const moves = engine.generateLegalMoves(st, st.turn);
+      if (moves.length === 0) {
+        if (engine.isInCheck(st.board, st.turn)) {
+          return -30000 + ply * 50; // Prefer faster mates!
+        }
+        return 0; // Stalemate
+      }
+      if (depth <= 0) {
+        return qMaxDepth > 0 ? quiesce(st, alpha, beta, qMaxDepth) : evaluatePosition(st.board, st.turn);
+      }
+
+      const ordered = orderMoves(moves, null);
+      let best = -Infinity;
+      for (const mv of ordered) {
+        const next = engine.makeMove(st, mv);
+        const val = -negamax(next, depth - 1, -beta, -alpha, ply + 1);
+        if (timedOut) return best > -Infinity ? best : alpha;
+        if (val > best) best = val;
+        if (val > alpha) alpha = val;
+        if (alpha >= beta) break;
+      }
+      return best;
+    }
+
+    const rootMoves = engine.generateLegalMoves(state, state.turn);
+    if (rootMoves.length === 0) return null;
+    if (rootMoves.length === 1) return rootMoves[0];
+
+    let bestMove = rootMoves[0];
+    let pvKey = null;
+
+    // Iterative deepening from depth 1..maxDepth so timeBudgetMs always yields a rock-solid move!
+    for (let depth = 1; depth <= maxDepth; depth++) {
+      const ordered = orderMoves(rootMoves, pvKey);
+      let iterBestMove = ordered[0];
+      let iterBestScore = -Infinity;
+      let alpha = -40000;
+      const beta = 40000;
+      const scoredList = [];
+
+      for (const mv of ordered) {
+        const next = engine.makeMove(state, mv);
+        let val;
+        if (engine.isCheckmate(next)) {
+          val = 30000;
+        } else {
+          val = -negamax(next, depth - 1, -beta, -alpha, 1);
+        }
+        if (timedOut) break;
+
+        scoredList.push({ mv, val });
+        if (val > iterBestScore) {
+          iterBestScore = val;
+          iterBestMove = mv;
+        }
+        if (val > alpha) alpha = val;
+        if (iterBestScore >= 29000) break; // Forced mate found!
+      }
+
+      if (!timedOut || depth === 1) {
+        if (jitterCp > 0 && scoredList.length > 1 && iterBestScore < 20000) {
+          scoredList.sort((a, b) => b.val - a.val);
+          const near = scoredList.filter((x) => iterBestScore - x.val <= jitterCp);
+          bestMove = near[Math.floor(Math.random() * near.length)].mv;
+        } else {
+          bestMove = iterBestMove;
+        }
+        pvKey = `${bestMove.from.r}${bestMove.from.c}${bestMove.to.r}${bestMove.to.c}${bestMove.promotion || ''}`;
+      }
+
+      if (timedOut || iterBestScore >= 29000) break;
+    }
+
+    return bestMove;
+  }
+
+  /**
+   * Main 5-tier AI entry point (backwards-compatible with 'gentle' / 'normal' / 'lv1'..'lv5' / 1..5).
+   */
+  function chooseGentleMove(engine, state, difficulty = 'lv1') {
+    const level = normalizeLevel(difficulty);
     const moves = engine.generateLegalMoves(state, state.turn);
     if (moves.length === 0) return null;
 
-    const scored = moves.map((mv) => {
-      const next = engine.makeMove(state, mv);
-      let score = 0;
+    // Lv.1 & Lv.2: Kid-friendly 1-ply heuristics (gentle vs. blunder-aware)
+    if (level <= 2) {
+      const isLv2 = level === 2;
+      const scored = moves.map((mv) => {
+        const next = engine.makeMove(state, mv);
+        let score = 0;
 
-      if (engine.isCheckmate(next)) {
-        score += difficulty === 'normal' ? 500 : 40;
-      }
-
-      if (mv.captured) {
-        const capVal = engine.getPieceValue(mv.captured.type);
-        const myVal = engine.getPieceValue(mv.piece.type);
-        score += capVal * 10;
-        const safety = engine.analyzeMoveSafety(state, mv);
-        if (!safety.safe) score -= myVal * 6;
-      } else {
-        const safety = engine.analyzeMoveSafety(state, mv);
-        if (!safety.safe) {
-          score -= difficulty === 'normal' ? safety.netLoss * 12 : safety.netLoss * 3.5;
+        if (engine.isCheckmate(next)) {
+          score += isLv2 ? 500 : 40;
         }
-      }
 
-      const homeRank = state.turn === 'w' ? 7 : 0;
-      if (mv.piece.type === 'n' || mv.piece.type === 'b') {
-        if (mv.from.r === homeRank) score += 4;
-      }
-      if (mv.piece.type === 'p' && (mv.to.c === 3 || mv.to.c === 4)) {
-        score += 3;
-      }
-      const centerDist = Math.abs(mv.to.r - 3.5) + Math.abs(mv.to.c - 3.5);
-      score += (7 - centerDist) * 0.6;
+        if (mv.captured) {
+          const capVal = engine.getPieceValue(mv.captured.type);
+          const myVal = engine.getPieceValue(mv.piece.type);
+          score += capVal * 10;
+          const safety = engine.analyzeMoveSafety(state, mv);
+          if (!safety.safe) score -= myVal * (isLv2 ? 9.5 : 6);
+        } else {
+          const safety = engine.analyzeMoveSafety(state, mv);
+          if (!safety.safe) {
+            score -= isLv2 ? safety.netLoss * 13 : safety.netLoss * 3.5;
+          }
+        }
 
-      if (mv.piece.type === 'k' && !mv.isCastle) score -= 4;
+        const homeRank = state.turn === 'w' ? 7 : 0;
+        if (mv.piece.type === 'n' || mv.piece.type === 'b') {
+          if (mv.from.r === homeRank) score += isLv2 ? 5 : 4;
+        }
+        if (mv.piece.type === 'p' && (mv.to.c === 3 || mv.to.c === 4)) {
+          score += 3;
+        }
+        if (mv.isCastle) score += isLv2 ? 6 : 2;
+        const centerDist = Math.abs(mv.to.r - 3.5) + Math.abs(mv.to.c - 3.5);
+        score += (7 - centerDist) * 0.6;
 
-      const jitter = difficulty === 'normal' ? 4 : 11;
-      score += Math.random() * jitter;
+        if (mv.piece.type === 'k' && !mv.isCastle) score -= 4;
 
-      return { mv, score };
-    });
+        const jitter = isLv2 ? 3.5 : 11;
+        score += Math.random() * jitter;
 
-    scored.sort((a, b) => b.score - a.score);
-    const poolSize = difficulty === 'normal' ? 1 : Math.min(3, scored.length);
-    return scored[Math.floor(Math.random() * poolSize)].mv;
+        return { mv, score };
+      });
+
+      scored.sort((a, b) => b.score - a.score);
+      const poolSize = isLv2 ? 1 : Math.min(3, scored.length);
+      return scored[Math.floor(Math.random() * poolSize)].mv;
+    }
+
+    // Lv.3–Lv.5: Use real classical opening book in early moves!
+    if ((state.fullmove || 1) <= 6) {
+      const bookMove = pickBookMove(engine, state);
+      if (bookMove) return bookMove;
+    }
+
+    if (level === 3) {
+      // ⭐ Lv.3 (~1000 Elo): 2-ply Alpha-Beta + 1-ply recapture check + slight natural variety
+      return searchBestMove(engine, state, 2, 1, 220, 28);
+    }
+    if (level === 4) {
+      // 🔥 Lv.4 (~1300 Elo): 3-ply Alpha-Beta + 2-ply capture quiescence
+      return searchBestMove(engine, state, 3, 2, 340, 12);
+    }
+    // 👑 Lv.5 (~1600 Elo): 4-ply Iterative Deepening Alpha-Beta + 4-ply capture quiescence!
+    return searchBestMove(engine, state, 4, 4, 480, 0);
   }
 
   /**
@@ -134,15 +575,12 @@
 
     const scored = moves.map((mv) => {
       let score = 0;
-      // Always capture an undefended White piece if legal!
       if (mv.captured) score += 200;
 
-      // Stay as close to the center (3.5, 3.5) as possible, avoiding edges & corners
       const edgeDist = Math.min(mv.to.r, 7 - mv.to.r, mv.to.c, 7 - mv.to.c);
       const centerDist = Math.abs(mv.to.r - 3.5) + Math.abs(mv.to.c - 3.5);
       score += edgeDist * 14 - centerDist * 3;
 
-      // Also slightly prefer stepping toward White's rook to challenge it (classic real defense!)
       for (let r = 0; r < 8; r++) {
         for (let c = 0; c < 8; c++) {
           const p = state.board[r][c];
@@ -163,15 +601,11 @@
 
   /**
    * Computes a helpful, safe, non-stalemating next hint move for White in Endgame Drills!
-   * Priority:
-   *  1. Immediate checkmate!
-   *  2. Safe move that shrinks Black King's box / pushes Black King toward the edge without blundering or stalemating!
    */
   function suggestEndgameMove(engine, state) {
     const moves = engine.generateLegalMoves(state, 'w');
     if (moves.length === 0) return null;
 
-    // 1. Immediate Mate-in-1!
     for (const mv of moves) {
       const next = engine.makeMove(state, mv);
       if (engine.isCheckmate(next)) {
@@ -183,7 +617,6 @@
     const wk = engine.findKing(state.board, 'w');
     if (!bk || !wk) return { move: moves[0], reason: '试试沿着金色大箭头走走看！' };
 
-    // Count how many heavy pieces (R/Q) White has
     const heavy = [];
     for (let r = 0; r < 8; r++) {
       for (let c = 0; c < 8; c++) {
@@ -192,22 +625,17 @@
       }
     }
 
-    // Score each safe, non-stalemating move by how much it restricts Black King's reachable box
     const scored = [];
     for (const mv of moves) {
       const next = engine.makeMove(state, mv);
-      if (engine.isStalemate(next)) continue; // NEVER suggest stalemate!
+      if (engine.isStalemate(next)) continue;
 
-      // Ensure Black King cannot capture any White piece on next turn!
       const blackReplies = engine.generateLegalMoves(next, 'b');
       if (blackReplies.some((bm) => bm.captured)) continue;
 
       let score = 0;
-
-      // Measure how many legal squares Black King has (fewer is better, as long as > 0!)
       score += (8 - blackReplies.length) * 12;
 
-      // Measure max edge freedom of Black King after its best reply
       let bestReplyCenter = 0;
       for (const bm of blackReplies) {
         const eDist = Math.min(bm.to.r, 7 - bm.to.r, bm.to.c, 7 - bm.to.c);
@@ -215,7 +643,6 @@
       }
       score -= bestReplyCenter * 22;
 
-      // Check if this creates a forced Mate-in-2!
       let isMateIn2 = blackReplies.length > 0;
       for (const bm of blackReplies) {
         const afterB = engine.makeMove(next, bm);
@@ -228,23 +655,19 @@
       }
       if (isMateIn2) score += 250;
 
-      // For Single Rook or Single Queen: strongly reward bringing White King closer to Black King!
       if (heavy.length === 1 && mv.piece.type === 'k') {
         const oldDist = Math.abs(wk.r - bk.r) + Math.abs(wk.c - bk.c);
         const newDist = Math.abs(mv.to.r - bk.r) + Math.abs(mv.to.c - bk.c);
         if (newDist < oldDist) score += 26;
-        // Bonus for opposition (2 squares apart on same row or file!)
         if ((mv.to.r === bk.r && Math.abs(mv.to.c - bk.c) === 2) || (mv.to.c === bk.c && Math.abs(mv.to.r - bk.r) === 2)) {
           score += 24;
         }
       }
 
-      // For Double Rook: reward rolling a rook to check on the king's rank/file when the other rook seals the adjacent line!
       if (heavy.length >= 2 && mv.piece.type === 'r' && engine.isInCheck(next.board, 'b')) {
         score += 38;
       }
 
-      // Slightly prefer keeping heavy pieces on the far side of the board (safer from Black King!)
       if (mv.piece.type === 'r' || mv.piece.type === 'q') {
         const distFromBK = Math.max(Math.abs(mv.to.r - bk.r), Math.abs(mv.to.c - bk.c));
         if (distFromBK >= 3) score += 6;
@@ -266,6 +689,7 @@
   }
 
   const api = {
+    AI_LEVELS,
     PRESET_BATTLES,
     ENDGAME_DRILLS,
     chooseGentleMove,

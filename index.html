@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-title" content="精灵象棋" />
   <title>小智的宝可梦象棋乐园</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%23FFE066' stroke='%235C3D00' stroke-width='6'/%3E%3Ccircle cx='35' cy='46' r='6' fill='%23222'/%3E%3Ccircle cx='65' cy='46' r='6' fill='%23222'/%3E%3Ccircle cx='25' cy='60' r='8' fill='%23FF595E'/%3E%3Ccircle cx='75' cy='60' r='8' fill='%23FF595E'/%3E%3Cpath d='M40 62 Q50 72 60 62' fill='none' stroke='%235C3D00' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="styles.css?v=20" />
+  <link rel="stylesheet" href="styles.css?v=31" />
 </head>
 <body>
   <canvas id="confetti-canvas" class="confetti-canvas"></canvas>
@@ -160,11 +160,53 @@
             <button id="btn-side-w" class="side-chip side-w active" data-side="w">☀️ 执白 · 小智（先手）</button>
             <button id="btn-side-b" class="side-chip side-b" data-side="b">🌙 执黑 · 竹兰（后手）</button>
           </div>
+          <div class="battle-diff-wrap">
+            <div class="battle-diff-head">
+              <span class="battle-diff-label">🎯 AI 难度档位</span>
+              <span class="battle-diff-desc" id="battle-diff-desc">🌱 1星 · 温柔启蒙 (~400)</span>
+            </div>
+            <div class="battle-diff-row" id="battle-diff-row" role="group" aria-label="选择对战AI难度"></div>
+          </div>
           <div class="battle-presets" id="battle-presets"></div>
           <div class="battle-toggles">
             <button id="btn-toggle-shield" class="toggle-chip active">🛡️ 防丢子提醒：开</button>
             <button id="btn-toggle-radar" class="toggle-chip active">📡 危险雷达：开</button>
           </div>
+        </div>
+
+        <!-- Opening Academy Bar (Italian, Spanish, etc. — White & Black!) -->
+        <div id="opening-nav" class="panel-card battle-nav hidden">
+          <div class="battle-side-row" role="group" aria-label="开局练习执白或执黑">
+            <button id="btn-op-side-w" class="side-chip side-w active" data-op-side="w">☀️ 执白练（小智）</button>
+            <button id="btn-op-side-b" class="side-chip side-b" data-op-side="b">🌙 执黑练（竹兰）</button>
+          </div>
+          <div class="battle-toggles">
+            <button id="btn-op-mode-guide" class="toggle-chip active">📖 教练带练（有提示）</button>
+            <button id="btn-op-mode-test" class="toggle-chip">🧠 盲背考核（无提示）</button>
+          </div>
+          <div class="opening-grid" id="opening-picker"></div>
+          <div class="opening-progress-box">
+            <div class="opening-step-row">
+              <span id="opening-step-badge">📖 第 0 / 6 步</span>
+              <span id="opening-mastery-badge">⭐ 已掌握 0/16</span>
+            </div>
+            <div class="san-strip" id="opening-san-strip">准备开始开局训练...</div>
+          </div>
+        </div>
+
+        <!-- Free Board / Opening Recitation Bar (Play BOTH White & Black!) -->
+        <div id="free-nav" class="panel-card battle-nav hidden">
+          <div class="free-turn-row">
+            <span class="free-turn-pill" id="free-turn-pill">☀️ 当前轮到：白方小智走</span>
+            <button id="btn-free-flip" class="free-flip-btn" title="翻转棋盘视角（小智在下 / 竹兰在下）">🔄 翻转视角</button>
+          </div>
+          <div class="free-detect-box" id="free-detect-box">
+            📖 棋谱识别：自由摆棋中（试试自己摆出意大利或西班牙开局！）
+          </div>
+          <div class="san-strip" id="free-san-strip">（还没有走棋，黑白两方都可以自己摆哦）</div>
+          <button id="btn-free-to-battle" class="big-btn btn-primary free-battle-cta">
+            <span>⚔️ 从当前摆好的局面，和 AI 接着开战！</span>
+          </button>
         </div>
 
         <!-- Coach Speech Bubble -->
@@ -244,6 +286,51 @@
             <button id="btn-battle-reset" class="big-btn btn-soft">
               <span class="btn-ico">🔄</span>
               <span>新开局</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Opening Academy Action Buttons -->
+        <div id="opening-actions" class="battle-actions-stack hidden">
+          <div class="action-row action-row-3">
+            <button id="btn-op-hint" class="big-btn btn-gold">
+              <span class="btn-ico">💡</span>
+              <span>看箭头</span>
+            </button>
+            <button id="btn-op-retry" class="big-btn btn-soft">
+              <span class="btn-ico">🔄</span>
+              <span>重练</span>
+            </button>
+            <button id="btn-op-battle" class="big-btn btn-success">
+              <span class="btn-ico">⚔️</span>
+              <span>接着实战</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Free Board Action Buttons (True Undo + Step Review + Reset!) -->
+        <div id="free-actions" class="battle-actions-stack hidden">
+          <div class="review-status-bar" id="free-review-status">🎨 第 0 步 · 黑白都能自己走，随时撤回重摆</div>
+          <button id="btn-free-live" class="big-btn btn-success btn-review-live-banner hidden">
+            <span class="btn-ico">⏩</span>
+            <span>回到最新一步继续摆棋</span>
+          </button>
+          <div class="action-row action-row-4">
+            <button id="btn-free-undo" class="big-btn btn-gold" title="撤回最后一步（背错谱随时重摆！）">
+              <span class="btn-ico">↩️</span>
+              <span>悔一步</span>
+            </button>
+            <button id="btn-free-back" class="big-btn btn-soft" title="往回看之前的步骤">
+              <span class="btn-ico">⏮️</span>
+              <span>后退</span>
+            </button>
+            <button id="btn-free-forward" class="big-btn btn-soft" title="往前看后面的步骤">
+              <span class="btn-ico">⏭️</span>
+              <span>前进</span>
+            </button>
+            <button id="btn-free-reset" class="big-btn btn-soft" title="清空棋谱回到初始盘面">
+              <span class="btn-ico">🔄</span>
+              <span>重摆</span>
             </button>
           </div>
         </div>
@@ -341,9 +428,10 @@
   <script src="js/pieces.js?v=20"></script>
   <script src="js/audio.js?v=20"></script>
   <script src="js/puzzles.js?v=20"></script>
-  <script src="js/ai.js?v=20"></script>
-  <script src="js/world3d.js?v=30"></script>
-  <script src="js/board3d.js?v=30"></script>
-  <script src="js/app.js?v=30"></script>
+  <script src="js/openings.js?v=31"></script>
+  <script src="js/ai.js?v=31"></script>
+  <script src="js/world3d.js?v=31"></script>
+  <script src="js/board3d.js?v=31"></script>
+  <script src="js/app.js?v=31"></script>
 </body>
 </html>
