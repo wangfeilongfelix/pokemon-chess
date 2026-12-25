@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>🎧 宝可梦声音试听间 · 选出最可爱原声</title>
+  <style>
+    :root {
+      --bg: #FFF9EE;
+      --card: #FFFFFF;
+      --ink: #2C2A3B;
+      --muted: #6B6780;
+      --border: #EFE5D3;
+      --gold: #F59E0B;
+      --green: #10B981;
+      --blue: #3B82F6;
+      --purple: #8B5CF6;
+      --pink: #EC4899;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      padding: 18px 14px 110px;
+      background: linear-gradient(180deg, #FFF7E6 0%, #F4F9FF 100%);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    .wrap { max-width: 960px; margin: 0 auto; }
+    header {
+      background: #fff;
+      border: 2px solid var(--border);
+      border-radius: 22px;
+      padding: 18px 20px;
+      box-shadow: 0 8px 24px rgba(80, 60, 20, 0.07);
+      margin-bottom: 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    header h1 { margin: 0 0 6px; font-size: 22px; }
+    header p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.5; }
+    .top-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+    .top-btn {
+      border: none;
+      border-radius: 14px;
+      padding: 10px 16px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .btn-primary { background: linear-gradient(135deg, #F59E0B, #F97316); color: #fff; box-shadow: 0 4px 12px rgba(245, 158, 11, 0.3); }
+    .btn-back { background: #EEF2FF; color: #3730A3; }
+    .section-title {
+      font-size: 17px;
+      font-weight: 800;
+      margin: 22px 4px 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .poke-card {
+      background: var(--card);
+      border: 2px solid var(--border);
+      border-radius: 22px;
+      padding: 16px 18px;
+      margin-bottom: 16px;
+      box-shadow: 0 6px 18px rgba(40, 40, 80, 0.05);
+    }
+    .poke-head {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+    .poke-avatar {
+      width: 64px;
+      height: 64px;
+      border-radius: 18px;
+      background: #FFF6E5;
+      border: 2px solid #FDE68A;
+      object-fit: contain;
+      padding: 4px;
+      flex-shrink: 0;
+    }
+    .poke-avatar.black-team {
+      background: #F3E8FF;
+      border-color: #D8B4FE;
+    }
+    .poke-meta h2 { margin: 0 0 4px; font-size: 18px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .poke-meta p { margin: 0; font-size: 13px; color: var(--muted); }
+    .tag {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #FEF3C7;
+      color: #B45309;
+    }
+    .tag.keep { background: #D1FAE5; color: #065F46; }
+    .tag.new { background: #DBEAFE; color: #1D4ED8; }
+    .clips-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(225px, 1fr));
+      gap: 10px;
+    }
+    .clip-item {
+      border: 2px solid #E5E7EB;
+      border-radius: 16px;
+      padding: 10px 12px;
+      background: #FAFAFC;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: all 0.16s ease;
+    }
+    .clip-item.selected {
+      border-color: var(--green);
+      background: #ECFDF5;
+      box-shadow: 0 4px 12px rgba(16, 185, 129, 0.14);
+    }
+    .clip-item.playing {
+      border-color: var(--gold);
+      background: #FFFBEB;
+      transform: translateY(-1px);
+    }
+    .clip-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .clip-label { font-weight: 800; font-size: 14px; color: var(--ink); }
+    .clip-dur {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--muted);
+      background: #EFEFEF;
+      padding: 2px 7px;
+      border-radius: 999px;
+    }
+    .clip-desc { font-size: 12px; color: var(--muted); line-height: 1.4; }
+    .clip-btns { display: flex; gap: 8px; margin-top: auto; }
+    .play-btn, .pick-btn {
+      flex: 1;
+      border: none;
+      border-radius: 11px;
+      padding: 8px 10px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .play-btn { background: #3B82F6; color: #fff; }
+    .play-btn.old { background: #E5E7EB; color: #4B5563; }
+    .pick-btn { background: #fff; color: #059669; border: 1.5px solid #A7F3D0; }
+    .clip-item.selected .pick-btn { background: #10B981; color: #fff; border-color: #10B981; }
+
+    .keep-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+      gap: 12px;
+    }
+    .keep-card {
+      background: #fff;
+      border: 2px solid var(--border);
+      border-radius: 18px;
+      padding: 12px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .keep-card img {
+      width: 48px;
+      height: 48px;
+      object-fit: contain;
+      border-radius: 12px;
+      background: #F9FAFB;
+      padding: 3px;
+    }
+    .keep-info { flex: 1; min-width: 0; }
+    .keep-info strong { display: block; font-size: 14px; margin-bottom: 2px; }
+    .keep-info span { display: block; font-size: 11px; color: var(--muted); margin-bottom: 6px; }
+    .keep-play {
+      border: none;
+      background: #EEF2FF;
+      color: #3730A3;
+      border-radius: 9px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .sticky-bar {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(10px);
+      border-top: 2px solid var(--border);
+      padding: 12px 16px;
+      box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.08);
+      z-index: 50;
+    }
+    .sticky-inner {
+      max-width: 960px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .summary-text {
+      font-size: 13px;
+      color: var(--ink);
+      font-weight: 600;
+      flex: 1;
+      min-width: 220px;
+    }
+    .copy-btn {
+      border: none;
+      border-radius: 14px;
+      padding: 11px 18px;
+      background: linear-gradient(135deg, #10B981, #059669);
+      color: #fff;
+      font-size: 14px;
+      font-weight: 800;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>🎧 宝可梦动画原声试听间</h1>
+        <p>全部从中文/日版原声动画精选剪辑并做柔和音量平衡（零刺耳爆音）。点蓝色按钮试听，点绿色按钮勾选喜欢的声音（每只可选 1～3 条随机轮播！）。</p>
+      </div>
+      <div class="top-actions">
+        <button class="top-btn btn-primary" id="btn-play-rec">▶ 连续试听推荐组合</button>
+        <a class="top-btn btn-back" href="index.html">♟️ 返回下棋</a>
+      </div>
+    </header>
+
+    <div class="section-title">🌟 一、本次重点更换的角色（点一下试听 + 勾选你喜欢的）</div>
+    <div id="audition-list"></div>
+
+    <div class="section-title">✅ 二、已保留不动 + 其他角色（点击即可对比音量与可爱度）</div>
+    <div class="keep-grid" id="keep-list"></div>
+  </div>
+
+  <div class="sticky-bar">
+    <div class="sticky-inner">
+      <div class="summary-text" id="selection-summary">加载中...</div>
+      <button class="copy-btn" id="btn-copy">📋 复制选择发给 AI</button>
+    </div>
+  </div>
+
+  <script>
+    const VER = 'v35';
+    let currentAudio = null;
+    let currentCardEl = null;
+
+    const GROUPS = [
+      {
+        id: 'w_r',
+        name: '小火龙（白方·战车）',
+        avatar: 'assets/w_r.png',
+        team: 'white',
+        note: '原版是 4 秒英文大喊，已找来中文动画和原版动画的超短软萌小奶音：',
+        oldClip: { label: '原吵闹版（对比）', url: 'sounds/sfx/charmander_1.mp3', vol: 0.72 },
+        clips: [
+          { id: 'char_cn_3', label: '① 中文动画：嗯！嗯嗯！⭐', dur: '1.3s', desc: '国语动画第17集，最简短干脆的呆萌小奶音（零背景音乐）', url: 'sounds/audition/char_cn_3.mp3', vol: 0.78, rec: true },
+          { id: 'char_cn_2', label: '② 中文动画：嗯~嗯~嗯~ ⭐', dur: '1.4s', desc: '国语动画第17集，软乎乎的小火龙撒娇短音', url: 'sounds/audition/char_cn_2.mp3', vol: 0.78, rec: true },
+          { id: 'char_cn_1', label: '③ 中文动画：嗯嗯~嗯嗯~', dur: '1.5s', desc: '国语动画第17集，小奶音哼哼四连声', url: 'sounds/audition/char_cn_1.mp3', vol: 0.78, rec: false },
+          { id: 'char_jp_1', label: '④ 动画原声：哦吼~嗯！⭐', dur: '1.1s', desc: '初登场回原声，俏皮短促超可爱', url: 'sounds/audition/char_jp_1.mp3', vol: 0.78, rec: true },
+          { id: 'char_jp_2', label: '⑤ 动画原声：呜！（极短）', dur: '0.6s', desc: '0.6 秒超短单音节，绝对不吵', url: 'sounds/audition/char_jp_2.mp3', vol: 0.78, rec: false },
+          { id: 'char_jp_3', label: '⑥ 动画原声：嗯？（呆萌歪头）', dur: '0.6s', desc: '0.6 秒呆萌疑问短音，软萌有趣', url: 'sounds/audition/char_jp_3.mp3', vol: 0.78, rec: false }
+        ]
+      },
+      {
+        id: 'w_b',
+        name: '妙蛙种子 / 妙蛙草（白方·大象）',
+        avatar: 'assets/w_b.png',
+        team: 'white',
+        note: '原版是英文粗嗓大吼，下面是中文“种子！”和原声“达内达内！”超萌短音：',
+        oldClip: { label: '原吵闹版（对比）', url: 'sounds/sfx/bulbasaur_1.mp3', vol: 0.72 },
+        clips: [
+          { id: 'bulba_jp_1', label: '① 动画原声：达内达内！⭐', dur: '1.1s', desc: '林原惠原版最经典短音，清脆超萌（零背景音乐）', url: 'sounds/audition/bulba_jp_1.mp3', vol: 0.80, rec: true },
+          { id: 'bulba_jp_3', label: '② 动画原声：轻声达内~ ⭐', dur: '1.0s', desc: '超温柔奶萌软音，一点都不吵', url: 'sounds/audition/bulba_jp_3.mp3', vol: 0.80, rec: true },
+          { id: 'bulba_jp_2', label: '③ 动画原声：达内达内达~', dur: '1.2s', desc: '柔和可爱的三连短音', url: 'sounds/audition/bulba_jp_2.mp3', vol: 0.80, rec: false },
+          { id: 'bulba_cn_1', label: '④ 中文配音：种子！（极短）', dur: '0.7s', desc: '国语动画第17集，0.7 秒干脆“种子！”', url: 'sounds/audition/bulba_cn_1.mp3', vol: 0.78, rec: false },
+          { id: 'bulba_cn_2', label: '⑤ 中文配音：种子，种子！', dur: '1.4s', desc: '国语动画第17集，清晰双连“种子，种子！”', url: 'sounds/audition/bulba_cn_2.mp3', vol: 0.78, rec: false }
+        ]
+      },
+      {
+        id: 'b_b',
+        name: '果然翁（黑方·大象）→ 索纳斯！',
+        avatar: 'assets/b_b.png',
+        team: 'black',
+        note: '原版是英文大叫 Wobbuffet，已全换成最经典的中文/日版动画「索纳斯！」：',
+        oldClip: { label: '原英文版（对比）', url: 'sounds/sfx/wobbuffet_1.mp3', vol: 0.72 },
+        clips: [
+          { id: 'wob_sonansu_cn_1', label: '① 中文动画：索~纳斯！⭐', dur: '1.2s', desc: '最经典清脆短音，干净无杂音！', url: 'sounds/audition/wob_sonansu_cn_1.mp3', vol: 0.80, rec: true },
+          { id: 'wob_sonansu_cn_2', label: '② 中文动画：索纳斯！（最短）⭐', dur: '1.1s', desc: '超干脆利落，百听不腻', url: 'sounds/audition/wob_sonansu_cn_2.mp3', vol: 0.80, rec: true },
+          { id: 'wob_sonansu_cn_3', label: '③ 中文动画：索~纳~斯！⭐', dur: '1.2s', desc: '俏皮上扬尾音，特别可爱搞笑', url: 'sounds/audition/wob_sonansu_cn_3.mp3', vol: 0.80, rec: true },
+          { id: 'wob_sonansu_cn_4', label: '④ 中文动画：索——纳斯！', dur: '1.9s', desc: '经典拖长音搞笑登场版', url: 'sounds/audition/wob_sonansu_cn_4.mp3', vol: 0.78, rec: false },
+          { id: 'wob_sonansu_jp_1', label: '⑤ 日版原声：ソーーナンス！', dur: '1.8s', desc: '上田祐司经典日版原声', url: 'sounds/audition/wob_sonansu_jp_1.mp3', vol: 0.76, rec: false }
+        ]
+      },
+      {
+        id: 'b_r',
+        name: '烈咬陆鲨（黑方·战车）',
+        avatar: 'assets/b_r.png',
+        team: 'black',
+        note: '刚刚已删掉吵闹怪兽大吼，这里再给你 4 个温柔/反差萌方案一起试听挑：',
+        clips: [
+          { id: 'garchomp_chime', label: '① 轻柔小铃铛（当前 v34）⭐', dur: '0.7s', desc: '叮~ 清脆柔和不吵耳', url: 'sounds/sfx/ui_ding.mp3', vol: 0.45, maxMs: 700, rec: true },
+          { id: 'gible_cute_1', label: '② 圆陆鲨小奶吼：啊呜~', dur: '0.85s', desc: '中文动画幼年圆陆鲨的呆萌“啊呜~”，反差萌！', url: 'sounds/audition/gible_cute_1.mp3', vol: 0.74, rec: false },
+          { id: 'garchomp_pichu', label: '③ 反差萌小奶音：皮丘~', dur: '1.1s', desc: '大鲨鱼发出超软小奶音，5岁宝宝可能会笑翻', url: 'sounds/sfx/pichu_1.mp3', vol: 0.65, rec: false },
+          { id: 'garchomp_silent', label: '④ 完全静音（不发音）', dur: '0s', desc: '点击和走棋时不出声，安静最舒服', url: '', vol: 0, rec: false }
+        ]
+      }
+    ];
+
+    const KEEP_LIST = [
+      { name: '皮卡丘（保留原声）', sub: '5条原声随机', avatar: 'assets/w_q.png', urls: ['sounds/sfx/pika_tap_1.mp3','sounds/sfx/pika_tap_2.mp3','sounds/sfx/pika_tap_3.mp3','sounds/sfx/pika_tap_4.mp3','sounds/sfx/pika_tap_5.mp3'], vol: 0.88 },
+      { name: '伊布（保留原声）', sub: '4条原声随机', avatar: 'assets/w_p.png', urls: ['sounds/sfx/eevee_1.mp3','sounds/sfx/eevee_2.mp3','sounds/sfx/eevee_3.mp3'], vol: 0.88 },
+      { name: '谜拟Q（保留原声）', sub: '原声已确认', avatar: 'assets/b_n.png', urls: ['sounds/sfx/mimikyu_1.mp3'], vol: 0.78 },
+      { name: '梦幻（保留原声）', sub: '4条原声随机', avatar: 'assets/b_q.png', urls: ['sounds/sfx/mew_1.mp3','sounds/sfx/mew_2.mp3','sounds/sfx/mew_3.mp3','sounds/sfx/mew_4.mp3'], vol: 0.88 },
+      { name: '可达鸭（当前）', sub: '可爱短音“呱！”', avatar: 'assets/b_p.png', urls: ['sounds/sfx/psyduck_1.mp3'], vol: 0.86 },
+      { name: '甲贺忍蛙（当前）', sub: '短音·顺便听下吵不吵', avatar: 'assets/w_n.png', urls: ['sounds/sfx/greninja_1.mp3'], vol: 0.80 },
+      { name: '小智（当前）', sub: '3条原声随机', avatar: 'assets/w_k.png', urls: ['sounds/sfx/ash_1.mp3','sounds/sfx/ash_2.mp3','sounds/sfx/ash_3.mp3'], vol: 0.86 },
+      { name: '竹兰（当前）', sub: '2条原声随机', avatar: 'assets/b_k.png', urls: ['sounds/sfx/cynthia_1.mp3','sounds/sfx/cynthia_2.mp3'], vol: 0.86 }
+    ];
+
+    const selected = {};
+    GROUPS.forEach((g) => {
+      selected[g.id] = new Set(g.clips.filter((c) => c.rec).map((c) => c.id));
+    });
+
+    function playUrl(url, vol = 0.8, maxMs = 0, cardEl = null) {
+      if (currentAudio) {
+        try { currentAudio.pause(); currentAudio.currentTime = 0; } catch (_) {}
+      }
+      if (currentCardEl) currentCardEl.classList.remove('playing');
+      if (!url) return Promise.resolve();
+
+      return new Promise((resolve) => {
+        const a = new Audio(url + '?' + VER);
+        a.volume = vol;
+        currentAudio = a;
+        currentCardEl = cardEl;
+        if (cardEl) cardEl.classList.add('playing');
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          if (cardEl) cardEl.classList.remove('playing');
+          resolve();
+        };
+        a.onended = finish;
+        a.onerror = finish;
+        a.play().catch(finish);
+        if (maxMs > 0) {
+          setTimeout(() => {
+            if (currentAudio === a) {
+              try { a.pause(); a.currentTime = 0; } catch (_) {}
+            }
+            finish();
+          }, maxMs);
+        }
+      });
+    }
+
+    function renderGroups() {
+      const container = document.getElementById('audition-list');
+      container.innerHTML = '';
+      GROUPS.forEach((g) => {
+        const card = document.createElement('section');
+        card.className = 'poke-card';
+        const oldHtml = g.oldClip
+          ? `<button class="play-btn old" style="flex:0 0 auto;padding:7px 12px;" data-old="${g.id}">🔊 听旧版对比</button>`
+          : '';
+        card.innerHTML = `
+          <div class="poke-head">
+            <img class="poke-avatar ${g.team === 'black' ? 'black-team' : ''}" src="${g.avatar}" alt="${g.name}" />
+            <div class="poke-meta" style="flex:1;min-width:180px;">
+              <h2>${g.name} <span class="tag new">待试听确认</span></h2>
+              <p>${g.note}</p>
+            </div>
+            ${oldHtml}
+          </div>
+          <div class="clips-grid"></div>
+        `;
+        if (g.oldClip) {
+          card.querySelector(`[data-old="${g.id}"]`).addEventListener('click', () => {
+            playUrl(g.oldClip.url, g.oldClip.vol, 2200, null);
+          });
+        }
+        const grid = card.querySelector('.clips-grid');
+        g.clips.forEach((c) => {
+          const item = document.createElement('div');
+          const isSel = selected[g.id].has(c.id);
+          item.className = 'clip-item' + (isSel ? ' selected' : '');
+          item.innerHTML = `
+            <div class="clip-top">
+              <span class="clip-label">${c.label}</span>
+              <span class="clip-dur">${c.dur}</span>
+            </div>
+            <div class="clip-desc">${c.desc}</div>
+            <div class="clip-btns">
+              <button class="play-btn">${c.url ? '▶ 试听' : '🔇 静音效果'}</button>
+              <button class="pick-btn">${isSel ? '✅ 已选' : '选择这个'}</button>
+            </div>
+          `;
+          item.querySelector('.play-btn').addEventListener('click', () => {
+            playUrl(c.url, c.vol, c.maxMs || 0, item);
+          });
+          item.querySelector('.pick-btn').addEventListener('click', () => {
+            const set = selected[g.id];
+            if (g.id === 'b_r') {
+              set.clear();
+              set.add(c.id);
+            } else {
+              if (set.has(c.id) && set.size > 1) set.delete(c.id);
+              else set.add(c.id);
+            }
+            renderGroups();
+            updateSummary();
+          });
+          grid.appendChild(item);
+        });
+        container.appendChild(card);
+      });
+    }
+
+    const keepIdx = {};
+    function renderKeep() {
+      const container = document.getElementById('keep-list');
+      container.innerHTML = '';
+      KEEP_LIST.forEach((k, idx) => {
+        keepIdx[idx] = 0;
+        const card = document.createElement('div');
+        card.className = 'keep-card';
+        card.innerHTML = `
+          <img src="${k.avatar}" alt="${k.name}" />
+          <div class="keep-info">
+            <strong>${k.name}</strong>
+            <span>${k.sub}</span>
+            <button class="keep-play">▶ 试听</button>
+          </div>
+        `;
+        card.querySelector('.keep-play').addEventListener('click', () => {
+          const url = k.urls[keepIdx[idx] % k.urls.length];
+          keepIdx[idx]++;
+          playUrl(url, k.vol, 2500, card);
+        });
+        container.appendChild(card);
+      });
+    }
+
+    function getSummaryText() {
+      return GROUPS.map((g) => {
+        const names = g.clips
+          .filter((c) => selected[g.id].has(c.id))
+          .map((c) => c.label.replace('⭐', '').trim());
+        const shortName = g.name.split('（')[0];
+        return `${shortName}：[${names.join(' + ')}]`;
+      }).join('； ');
+    }
+
+    function updateSummary() {
+      document.getElementById('selection-summary').textContent = '当前勾选：' + getSummaryText();
+    }
+
+    document.getElementById('btn-copy').addEventListener('click', () => {
+      const text = '我试听好了，就按这个换上：' + getSummaryText();
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(text).then(() => {
+          const btn = document.getElementById('btn-copy');
+          btn.textContent = '✅ 已复制！粘贴发给我即可';
+          setTimeout(() => { btn.textContent = '📋 复制选择发给 AI'; }, 2500);
+        }).catch(() => alert(text));
+      } else {
+        alert(text);
+      }
+    });
+
+    document.getElementById('btn-play-rec').addEventListener('click', async () => {
+      const seq = [
+        { url: 'sounds/audition/char_cn_3.mp3', vol: 0.78 },
+        { url: 'sounds/audition/bulba_jp_1.mp3', vol: 0.80 },
+        { url: 'sounds/audition/wob_sonansu_cn_1.mp3', vol: 0.80 },
+        { url: 'sounds/sfx/ui_ding.mp3', vol: 0.45, maxMs: 700 }
+      ];
+      for (const s of seq) {
+        await playUrl(s.url, s.vol, s.maxMs || 0, null);
+        await new Promise((r) => setTimeout(r, 320));
+      }
+    });
+
+    renderGroups();
+    renderKeep();
+    updateSummary();
+  </script>
+</body>
+</html>
