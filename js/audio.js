@@ -7,7 +7,7 @@
  *   w_p (伊布):   4 random real Aoi Yuki Japanese cries!
  *   w_r (小火龙): charmander_cute_1..3.mp3 (3 short cute Chinese/Japanese anime cries!)
  *   w_b (妙蛙种子): bulbasaur_cute_1..2.mp3 (2 short cute anime "达内达内!" cries!)
- *   w_n (甲贺忍蛙): greninja_cute_1..4.mp3 (4 super-cute soft baby rain-frog chirps, replaced harsh game cry!)
+ *   w_n (甲贺忍蛙): greninja_cool_1..4.mp3 (4 authentic cool aloof short anime Greninja cries, zero rock BGM!)
  *   w_k (小智):   ash_cn_1..4.mp3 (official Mandarin VA 汪世玮 studio dry-mic Chinese voice lines!)
  *
  * Black Team (竹兰队):
@@ -16,12 +16,12 @@
  *   b_b (果然翁):   wobbuffet_sonansu_1..3.mp3 (3 classic Chinese anime "索纳斯!" cries!)
  *   b_n (谜拟Q):    mimikyu_1.mp3
  *   b_p (可达鸭):   psyduck_1.mp3
- *   b_k (竹兰):     clean graceful champion chime!
+ *   b_k (竹兰):     cynthia_cn_1..4.mp3 (official Mandarin anime Cynthia / 竹兰 graceful voice lines!)
  */
 (function (root) {
   'use strict';
 
-  const VER = 'v42';
+  const VER = 'v43';
   let audioCtx = null;
   let soundEnabled = true;
   let unlocked = false;
@@ -60,14 +60,16 @@
       { url: `sounds/sfx/bulbasaur_cute_2.mp3?${VER}`, volume: 0.80 },
     ],
     w_n: [
-      { url: `sounds/sfx/greninja_cute_1.mp3?${VER}`, volume: 0.78 },
-      { url: `sounds/sfx/greninja_cute_2.mp3?${VER}`, volume: 0.78 },
-      { url: `sounds/sfx/greninja_cute_3.mp3?${VER}`, volume: 0.78 },
-      { url: `sounds/sfx/greninja_cute_4.mp3?${VER}`, volume: 0.70 },
+      { url: `sounds/sfx/greninja_cool_1.mp3?${VER}`, volume: 0.84 },
+      { url: `sounds/sfx/greninja_cool_2.mp3?${VER}`, volume: 0.84 },
+      { url: `sounds/sfx/greninja_cool_3.mp3?${VER}`, volume: 0.84 },
+      { url: `sounds/sfx/greninja_cool_4.mp3?${VER}`, volume: 0.82 },
     ],
     b_k: [
-      { url: `sounds/sfx/cynthia_1.mp3?${VER}`, volume: 0.9 },
-      { url: `sounds/sfx/cynthia_2.mp3?${VER}`, volume: 0.9 },
+      { url: `sounds/sfx/cynthia_cn_1.mp3?${VER}`, volume: 0.84 },
+      { url: `sounds/sfx/cynthia_cn_2.mp3?${VER}`, volume: 0.84 },
+      { url: `sounds/sfx/cynthia_cn_3.mp3?${VER}`, volume: 0.86 },
+      { url: `sounds/sfx/cynthia_cn_4.mp3?${VER}`, volume: 0.86 },
     ],
     b_q: [
       { url: `sounds/sfx/mew_1.mp3?${VER}`, volume: 0.92 },
