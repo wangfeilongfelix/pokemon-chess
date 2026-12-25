@@ -14,18 +14,18 @@
   'use strict';
 
   const ROLE_SYMBOLS = { k: '♔', q: '♕', r: '♖', b: '♗', n: '♘', p: '♙' };
-  const MODEL_VER = 'v24';
+  const MODEL_VER = 'v25';
 
   // Target 3D sizes (world units, 1 square = 1.0) & per-model orientation/animation tuning
   // Every model is normalized via preRotX/preRotY (YXZ order) so at yaw = 0 it stands upright (+Y) facing straight toward +Z!
   const MODEL_SPECS = {
     w_q: { targetH: 1.06, maxFoot: 0.90, floatY: 0.0,  preRotX: -Math.PI/2, preRotY: 0, useIdleAnim: false, scaleBoost: 1.08 }, // 皮卡丘 Pikachu (upright on feet, facing +Z!)
-    w_r: { targetH: 0.98, maxFoot: 0.88, floatY: 0.0,  preRotX: 0,          preRotY: 0, useIdleAnim: false, scaleBoost: 1.04 }, // 小火龙 Charmander
+    w_r: { targetH: 0.98, maxFoot: 0.88, floatY: 0.0,  preRotX: 0,          preRotY: 0, useIdleAnim: false, scaleBoost: 1.04, centerOnHips: true }, // 小火龙 Charmander
     w_b: { targetH: 0.78, maxFoot: 0.88, floatY: 0.0,  preRotX: 0,          preRotY: 0, useIdleAnim: true,  scaleBoost: 1.0  }, // 妙蛙种子 Bulbasaur
     w_n: { targetH: 1.18, maxFoot: 0.90, floatY: 0.0,  preRotX: 0,          preRotY: 0, useIdleAnim: true,  scaleBoost: 1.05 }, // 甲贺忍蛙 Greninja (tall upright defaultwait01_loop, facing +Z!)
     w_p: { targetH: 0.76, maxFoot: 0.80, floatY: 0.0,  preRotX: 0,          preRotY: 0, useIdleAnim: false, scaleBoost: 1.0  }, // 伊布 Eevee
-    b_q: { targetH: 1.02, maxFoot: 1.04, floatY: 0.20, preRotX: 0,          preRotY: 0, useIdleAnim: false, scaleBoost: 1.72 }, // 梦幻 Mew (regal floating Queen!)
-    b_r: { targetH: 1.24, maxFoot: 0.94, floatY: 0.0,  preRotX: 0,          preRotY: 0, useIdleAnim: false, scaleBoost: 1.0  }, // 烈咬陆鲨 Garchomp
+    b_q: { targetH: 0.88, maxFoot: 1.48, floatY: 0.05, preRotX: 0,          preRotY: 0, useIdleAnim: false, scaleBoost: 1.0,  centerOnHips: true }, // 梦幻 Mew (centered on tile, compact floating Queen!)
+    b_r: { targetH: 1.24, maxFoot: 0.94, floatY: 0.0,  preRotX: 0,          preRotY: 0, useIdleAnim: false, scaleBoost: 1.0,  centerOnHips: true }, // 烈咬陆鲨 Garchomp
     b_b: { targetH: 0.96, maxFoot: 0.82, floatY: 0.0,  preRotX: 0,          preRotY: 0, useIdleAnim: false, scaleBoost: 1.0  }, // 果然翁 Wobbuffet
     b_n: { targetH: 0.88, maxFoot: 0.84, floatY: 0.0,  preRotX: 0,          preRotY: 0, useIdleAnim: true,  scaleBoost: 1.08 }, // 谜拟Q Mimikyu
     b_p: { targetH: 0.78, maxFoot: 0.78, floatY: 0.0,  preRotX: 0,          preRotY: 0, useIdleAnim: false, scaleBoost: 1.0  }, // 可达鸭 Psyduck
@@ -1004,13 +1004,31 @@
         }
         scale *= spec.scaleBoost || 1.0;
 
+        // For long-tailed Pokémon (Mew, Garchomp, Charmander), anchor horizontal center on the Hips bone
+        // so the Pokémon's body stands dead-center on its square instead of being pushed off-tile by its tail!
+        let pivotX = center.x;
+        let pivotZ = center.z;
+        if (spec.centerOnHips) {
+          probeOrient.updateMatrixWorld(true);
+          let hipsNode = null;
+          probeOrient.traverse((o) => {
+            if (!hipsNode && /^(004 )?hips$/i.test(o.name || '')) hipsNode = o;
+          });
+          if (hipsNode) {
+            const hv = new THREE.Vector3();
+            hipsNode.getWorldPosition(hv);
+            pivotX = hv.x;
+            pivotZ = hv.z;
+          }
+        }
+
         glbCache.set(key, {
           scene: raw,
           animations: gltf.animations || [],
           scale,
-          offsetX: -center.x * scale,
+          offsetX: -pivotX * scale,
           offsetY: -box.min.y * scale,
-          offsetZ: -center.z * scale,
+          offsetZ: -pivotZ * scale,
           floatY: spec.floatY || 0,
           preRotX: spec.preRotX || 0,
           preRotY: spec.preRotY || 0,
@@ -1673,12 +1691,13 @@
     const isPlayerBottom = isFlipped ? (color === 'b') : (color === 'w');
     const dc = isFlipped ? 7 - c : c;
     const inwardSign = dc < 4 ? 1 : -1;
-    // Opponent (top) faces toward the player with a slight heroic inward angle;
-    // Player (bottom) stands in a natural 3/4 showcase stance so kids see cute faces & profiles instead of butts!
+    // Both teams face each other head-to-head across the chessboard!
+    // Top (opponent) faces forward toward player (+Z); Bottom (player) faces forward toward opponent (-Z).
+    // (When you tap/select any of your Pokémon, it happily turns around to smile at you!)
     if (!isPlayerBottom) {
-      return inwardSign * 0.16;
+      return inwardSign * 0.10;
     }
-    return inwardSign * (Math.PI * 0.24);
+    return Math.PI - inwardSign * 0.12;
   }
 
   function createPokemonBattleEntity(color, type, c) {
@@ -3253,7 +3272,7 @@
         const tileLift = tileEntries[entry.r] ? tileEntries[entry.r][entry.c].curY : 0;
         // Selected Pokémon playfully bounces & turns slightly toward the camera ("ready coach!")
         const hop = isSelected ? 0.14 + Math.abs(Math.sin(t * 5.6)) * 0.14 : 0;
-        const hover = entry.floatY > 0 ? Math.sin(t * 2.8 + entry.phase) * 0.08 : 0;
+        const hover = entry.floatY > 0 ? Math.sin(t * 2.8 + entry.phase) * 0.045 : 0;
 
         let wobbleX = 0;
         if (entry.wobbleEnd > now) {
