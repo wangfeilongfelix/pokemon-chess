@@ -14,7 +14,7 @@
   'use strict';
 
   const ROLE_SYMBOLS = { k: '♔', q: '♕', r: '♖', b: '♗', n: '♘', p: '♙' };
-  const MODEL_VER = 'v25';
+  const MODEL_VER = 'v27';
 
   // Target 3D sizes (world units, 1 square = 1.0) & per-model orientation/animation tuning
   // Every model is normalized via preRotX/preRotY (YXZ order) so at yaw = 0 it stands upright (+Y) facing straight toward +Z!
@@ -117,6 +117,7 @@
   const trainerFaceTexCache = new Map();
   const dangerBadgeTexCache = { tex: null };
   const lockBadgeTexCache = { tex: null };
+  const questionBadgeTexCache = { tex: null };
   const sharedMats = {};
   const sharedGeos = {};
 
@@ -126,6 +127,8 @@
   let dragPlane = null;
   let ndc = null;
   let tmpHit = null;
+  let rigEuler = null;
+  let rigQuat = null;
 
   function isSupported() {
     if (webglSupported !== null) return webglSupported;
@@ -761,6 +764,57 @@
     return tex;
   }
 
+  function getQuestionBadgeTexture() {
+    if (questionBadgeTexCache.tex) return questionBadgeTexCache.tex;
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+
+    // Cute plump cartoon thought-bubble pill with tail dot for Psyduck's dazed "？"!
+    ctx.save();
+    ctx.shadowColor = 'rgba(72, 42, 110, 0.28)';
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 4;
+    ctx.fillStyle = '#fffdf5';
+    ctx.strokeStyle = '#ff9f1c';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.arc(64, 56, 44, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Little trailing thought dot
+    ctx.beginPath();
+    ctx.arc(46, 108, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 5;
+    ctx.stroke();
+    ctx.restore();
+
+    // Bold playful golden-coral cartoon "?"
+    ctx.font = '900 66px "Comic Sans MS", "PingFang SC", -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = '#6b21a8';
+    ctx.lineJoin = 'round';
+    ctx.strokeText('?', 64, 58);
+    ctx.fillStyle = '#ffd166';
+    ctx.fillText('?', 64, 58);
+
+    // Cute tiny sparkle highlight
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(46, 36, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.encoding = THREE.sRGBEncoding;
+    questionBadgeTexCache.tex = tex;
+    return tex;
+  }
+
   // ==================== SHARED MATERIALS & GEOMETRIES ====================
   function buildSharedResources() {
     sharedMats.goldTrim = new THREE.MeshStandardMaterial({
@@ -786,6 +840,7 @@
     });
 
     sharedGeos.hitCylinder = new THREE.CylinderGeometry(0.38, 0.38, 0.84, 10);
+    sharedGeos.idleSpark = new THREE.OctahedronGeometry(0.098, 0);
 
     // Classic 3D Staunton materials
     sharedMats.classicWhite = new THREE.MeshStandardMaterial({
@@ -1046,6 +1101,237 @@
     );
   }
 
+  function extractProceduralRig(cloned, key) {
+    const byName = new Map();
+    const byNorm = new Map();
+    cloned.traverse((o) => {
+      if (o && o.name) {
+        if (!byName.has(o.name)) byName.set(o.name, o);
+        const norm = o.name.replace(/[\s_]+/g, '').toLowerCase();
+        if (!byNorm.has(norm)) byNorm.set(norm, o);
+      }
+    });
+    const grab = (name) => {
+      const bone = byName.get(name) || byNorm.get(name.replace(/[\s_]+/g, '').toLowerCase());
+      return bone ? { bone, restQ: bone.quaternion.clone() } : null;
+    };
+    const grabList = (names) => names.map(grab).filter(Boolean);
+
+    if (key === 'b_q') {
+      return {
+        key,
+        tails: grabList(['Tail1', 'Tail2', 'Tail3', 'Tail4', 'Tail5', 'Tail6', 'Tail7']),
+        head: grab('Head'),
+        lArm: grab('LArm'),
+        rArm: grab('RArm'),
+        lForeArm: grab('LForeArm'),
+        rForeArm: grab('RForeArm'),
+        lEar: grab('LEar'),
+        rEar: grab('REar'),
+      };
+    }
+    if (key === 'b_p') {
+      return {
+        key,
+        head: grab('028 Head'),
+        jaw: grab('033 LowerJaw'),
+        lArm: grab('038 LArm'),
+        rArm: grab('049 RArm'),
+        lForeArm: grab('039 LForeArm'),
+        rForeArm: grab('050 RForeArm'),
+        tails: grabList(['024 Tail1', '025 Tail2']),
+      };
+    }
+    if (key === 'w_q') {
+      return {
+        key,
+        head: grab('Head_9'),
+        lEar: grab('LEar1_5'),
+        rEar: grab('REar1_8'),
+        lArm: grab('LArm_12'),
+        rArm: grab('RArm_16'),
+        tails: grabList(['Tail1_30', 'Tail2_29', 'Tail3_28']),
+      };
+    }
+    if (key === 'w_r') {
+      return {
+        key,
+        head: grab('Head'),
+        jaw: grab('Jaw'),
+        lArm: grab('LArm'),
+        rArm: grab('RArm'),
+        tails: grabList(['Tail1', 'Tail2', 'Tail3', 'Tail4', 'Tail5', 'Tail6']),
+      };
+    }
+    if (key === 'w_p') {
+      return {
+        key,
+        head: grab('Head_06'),
+        lEar: grab('LEar1_08'),
+        rEar: grab('REar1_010'),
+        tails: grabList(['Tail1_037', 'Tail2_038', 'Tail3_039']),
+      };
+    }
+    if (key === 'b_r') {
+      return {
+        key,
+        head: grab('Head'),
+        jaw: grab('Jaw'),
+        lArm: grab('LArm'),
+        rArm: grab('RArm'),
+        tails: grabList(['Tail1', 'Tail2', 'Tail3', 'Tail4']),
+      };
+    }
+    return null;
+  }
+
+  function applyBoneDelta(slot, rx, ry, rz) {
+    if (!slot || !rigEuler || !rigQuat) return;
+    rigEuler.set(rx, ry, rz, 'XYZ');
+    rigQuat.setFromEuler(rigEuler);
+    slot.bone.quaternion.copy(slot.restQ).multiply(rigQuat);
+  }
+
+  function updateProceduralPokemonIdle(entry, t, isSelected) {
+    const rig = entry.rig;
+    const ph = entry.phase;
+    const pKey = `${entry.color}_${entry.type}`;
+
+    if (rig && pKey === 'b_q') {
+      // 💖 MEW: Graceful curled S-loop floating pink ribbon tail + playful arms & curious head!
+      // Tail1..Tail7: local Y = world -X (-angle curves UP!), local Z = world +Y (waves left/right!)
+      const curveY = [-0.56, -0.52, -0.38, 0.28, 0.44, 0.34, 0.16];
+      const swayZBase = [0.24, 0.28, 0.14, -0.22, -0.32, -0.24, -0.10];
+      for (let i = 0; i < rig.tails.length; i++) {
+        const waveY = Math.sin(t * 2.6 + ph - i * 0.52) * (0.07 + i * 0.015);
+        const waveZ = Math.sin(t * 3.2 + ph - i * 0.58) * (0.14 + i * 0.032);
+        applyBoneDelta(rig.tails[i], 0, (curveY[i] || 0) + waveY, (swayZBase[i] || 0) + waveZ);
+      }
+      const flap = Math.sin(t * 4.2 + ph) * 0.20;
+      applyBoneDelta(rig.lArm, 0, -0.42, -0.30 + flap);
+      applyBoneDelta(rig.rArm, 0, 0.42, 0.30 - flap);
+      applyBoneDelta(rig.lForeArm, 0, -0.25, -0.18);
+      applyBoneDelta(rig.rForeArm, 0, 0.25, 0.18);
+      applyBoneDelta(rig.head, Math.sin(t * 1.6 + ph) * 0.14, Math.sin(t * 2.2 + ph) * 0.10, Math.sin(t * 2.5 + ph) * 0.16);
+      applyBoneDelta(rig.lEar, 0, 0, Math.sin(t * 4.0 + ph) * 0.08);
+      applyBoneDelta(rig.rEar, 0, 0, -Math.sin(t * 4.0 + ph) * 0.08);
+      return;
+    }
+
+    if (rig && pKey === 'b_p') {
+      // 🦆 PSYDUCK: Dazed head-shaking + periodic "?" question-mark confusion + relaxed duck flippers + tail wag!
+      // Pseudo-random per-tile phase offset so 2-3 random Psyducks pop "?" at a time (organic, not synchronized!)
+      const hashPhase = Math.abs(Math.sin(entry.r * 12.9898 + entry.c * 78.233) * 43758.5453) % 1.0;
+      const qCycle = ((t * 0.21 + hashPhase) % 1.0);
+      const isConfused = isSelected || qCycle < 0.30;
+      const qProgress = isSelected ? 0.5 : (qCycle / 0.30);
+
+      // Update floating cartoon "?" bubble over Psyduck's head!
+      if (entry.questionSprite) {
+        if (isConfused && !entry.anim) {
+          const env = isSelected ? 1.0 : Math.sin(Math.min(1, qProgress) * Math.PI);
+          const popScale = 0.44 * Math.pow(Math.max(0.01, env), 0.55);
+          entry.questionSprite.visible = popScale > 0.04;
+          entry.questionSprite.scale.set(popScale, popScale, 1);
+          entry.questionSprite.position.set(
+            Math.sin(t * 4.2 + ph) * 0.08,
+            1.10 + (1 - env) * 0.12 + Math.sin(t * 5.0 + ph) * 0.04,
+            0
+          );
+          entry.questionSprite.material.opacity = Math.min(1, env * 1.4);
+        } else {
+          entry.questionSprite.visible = false;
+        }
+      }
+
+      if (isConfused) {
+        // Confused head shake (locX -> +Y yaw) + clueless sideways tilt (locZ -> +Z roll) + hands raised clutching head!
+        const shakeYaw = Math.sin(t * 6.8 + ph) * 0.30;
+        const tiltRoll = Math.sin(t * 3.4 + ph) * 0.30;
+        applyBoneDelta(rig.head, shakeYaw, Math.sin(t * 2.8 + ph) * 0.08, tiltRoll);
+        const flap = Math.sin(t * 6.5 + ph) * 0.14;
+        applyBoneDelta(rig.lArm, 0, -0.45, 0.55 + flap);
+        applyBoneDelta(rig.rArm, 0, 0.45, -0.55 - flap);
+        applyBoneDelta(rig.lForeArm, 0, -0.42, 0.48);
+        applyBoneDelta(rig.rForeArm, 0, 0.42, -0.48);
+      } else {
+        // Relaxed waddling duck stance (no stiff T-pose!) + gentle dazed head sway
+        applyBoneDelta(rig.head, Math.sin(t * 2.2 + ph) * 0.22, Math.sin(t * 1.4 + ph) * 0.06, Math.sin(t * 1.6 + ph) * 0.16);
+        const flap = Math.sin(t * 3.6 + ph) * 0.10;
+        applyBoneDelta(rig.lArm, 0, -0.24, -0.68 + flap);
+        applyBoneDelta(rig.rArm, 0, 0.24, 0.68 - flap);
+        applyBoneDelta(rig.lForeArm, 0, -0.18, -0.15);
+        applyBoneDelta(rig.rForeArm, 0, 0.18, 0.15);
+      }
+      for (let i = 0; i < rig.tails.length; i++) {
+        applyBoneDelta(rig.tails[i], 0, 0, Math.sin(t * 6.8 + ph - i * 0.4) * 0.28);
+      }
+      return;
+    }
+
+    if (rig && pKey === 'w_q') {
+      // ⚡ PIKACHU: Happy lightning-tail wag + perky ear double-twitches + cheerful head glance!
+      const wagSpeed = isSelected ? 8.5 : 5.4;
+      for (let i = 0; i < rig.tails.length; i++) {
+        applyBoneDelta(rig.tails[i], 0, Math.sin(t * wagSpeed + ph - i * 0.45) * (0.20 + i * 0.04), 0);
+      }
+      const earPulse = ((t * 0.45 + ph) % 1.0) < 0.18 ? Math.sin(t * 28) * 0.20 : Math.sin(t * 2.4 + ph) * 0.05;
+      applyBoneDelta(rig.lEar, 0, 0, earPulse);
+      applyBoneDelta(rig.rEar, 0, 0, -earPulse * 0.85);
+      applyBoneDelta(rig.head, Math.sin(t * 2.0 + ph) * 0.06, Math.sin(t * 1.6 + ph) * 0.16, Math.sin(t * 2.3 + ph) * 0.12);
+      const paw = Math.sin(t * 4.4 + ph) * 0.12;
+      applyBoneDelta(rig.lArm, paw, 0, 0);
+      applyBoneDelta(rig.rArm, -paw, 0, 0);
+      return;
+    }
+
+    if (rig && pKey === 'w_r') {
+      // 🔥 CHARMANDER: Curved swaying flame tail + natural battle arms (no stiff T-pose!) + lively head!
+      for (let i = 0; i < rig.tails.length; i++) {
+        const upCurve = i < 4 ? -0.11 : -0.05;
+        const wag = Math.sin(t * 3.8 + ph - i * 0.48) * (0.14 + i * 0.025);
+        applyBoneDelta(rig.tails[i], 0, upCurve, wag);
+      }
+      const armBob = Math.sin(t * 3.2 + ph) * 0.10;
+      applyBoneDelta(rig.lArm, 0, -0.36, -0.54 + armBob);
+      applyBoneDelta(rig.rArm, 0, 0.36, 0.54 - armBob);
+      applyBoneDelta(rig.head, Math.sin(t * 1.9 + ph) * 0.16, Math.sin(t * 2.6 + ph) * 0.08, Math.sin(t * 1.5 + ph) * 0.10);
+      if (rig.jaw) {
+        const yawn = ((t * 0.25 + ph) % 1.0) < 0.16 ? Math.abs(Math.sin(t * 8)) * 0.22 : 0.04;
+        applyBoneDelta(rig.jaw, 0, yawn, 0);
+      }
+      return;
+    }
+
+    if (rig && pKey === 'w_p') {
+      // 🦊 EEVEE: Super energetic puppy-tail wag + perky bunny-ear flutter + curious head bob!
+      const wagSpd = isSelected ? 10.5 : 7.0;
+      for (let i = 0; i < rig.tails.length; i++) {
+        applyBoneDelta(rig.tails[i], 0, Math.sin(t * wagSpd + ph - i * 0.45) * (0.22 + i * 0.04), 0);
+      }
+      const earFlutter = Math.sin(t * 3.8 + ph) * 0.12;
+      applyBoneDelta(rig.lEar, earFlutter, 0, earFlutter * 0.5);
+      applyBoneDelta(rig.rEar, -earFlutter * 0.7, 0, -earFlutter * 0.5);
+      applyBoneDelta(rig.head, Math.sin(t * 2.4 + ph) * 0.08, Math.sin(t * 1.8 + ph) * 0.14, Math.sin(t * 2.1 + ph) * 0.08);
+      return;
+    }
+
+    if (rig && pKey === 'b_r') {
+      // 🦈 GARCHOMP: Sweeping shark-dragon tail + menacing breathing scythe arms + periodic jaw chomp!
+      for (let i = 0; i < rig.tails.length; i++) {
+        applyBoneDelta(rig.tails[i], 0, 0.06, Math.sin(t * 2.6 + ph - i * 0.45) * (0.16 + i * 0.03));
+      }
+      const pump = Math.sin(t * 2.6 + ph) * 0.12;
+      applyBoneDelta(rig.lArm, 0, -0.18, -0.16 + pump);
+      applyBoneDelta(rig.rArm, 0, 0.18, 0.16 - pump);
+      applyBoneDelta(rig.head, Math.sin(t * 1.5 + ph) * 0.10, Math.sin(t * 2.6 + ph) * 0.08, 0);
+      if (rig.jaw) {
+        const chomp = ((t * 0.22 + ph) % 1.0) < 0.14 ? Math.abs(Math.sin(t * 9)) * 0.28 : 0.04;
+        applyBoneDelta(rig.jaw, 0, chomp, 0);
+      }
+    }
+  }
+
   function instantiatePokemonModel(key) {
     const tpl = glbCache.get(key);
     if (!tpl) return null;
@@ -1085,10 +1371,13 @@
       mixer.update(Math.random() * 1.8);
     }
 
+    const rig = mixer ? null : extractProceduralRig(cloned, key);
+
     return {
       wrapper,
       cloned,
       mixer,
+      rig,
       animations: tpl.animations,
       floatY: tpl.floatY,
     };
@@ -1106,6 +1395,7 @@
         entry.modelRoot = inst.wrapper;
         entry.currentYaw = entry.baseYaw;
         entry.mixer = inst.mixer;
+        entry.rig = inst.rig;
         entry.animations = inst.animations;
         entry.floatY = inst.floatY;
         entry.isPlaceholder = false;
@@ -1723,9 +2013,11 @@
 
     let modelRoot = null;
     let mixer = null;
+    let rig = null;
     let animations = [];
     let floatY = 0;
     let isPlaceholder = false;
+    let questionSprite = null;
 
     if (type === 'k') {
       // Sculpted 3D Nintendo-Chibi Ash or Cynthia
@@ -1738,6 +2030,7 @@
       modelRoot = inst.wrapper;
       modelRoot.rotation.y = baseYaw;
       mixer = inst.mixer;
+      rig = inst.rig;
       animations = inst.animations;
       floatY = inst.floatY;
       rootGroup.add(modelRoot);
@@ -1760,6 +2053,23 @@
       rootGroup.add(modelRoot);
     }
 
+    // Psyduck's signature floating cartoon "?" question mark sprite!
+    if (key === 'b_p') {
+      questionSprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: getQuestionBadgeTexture(),
+          transparent: true,
+          opacity: 0,
+          depthTest: false,
+        })
+      );
+      questionSprite.position.set(0, 1.12, 0);
+      questionSprite.scale.set(0.38, 0.38, 1);
+      questionSprite.renderOrder = 22;
+      questionSprite.visible = false;
+      rootGroup.add(questionSprite);
+    }
+
     // Forgiving invisible cylinder collider for effortless 5-year-old touch picking
     const hitMesh = new THREE.Mesh(
       sharedGeos.hitCylinder,
@@ -1768,7 +2078,7 @@
     hitMesh.position.y = 0.42;
     rootGroup.add(hitMesh);
 
-    return { group: rootGroup, modelRoot, hitMesh, mixer, animations, floatY, isPlaceholder, baseYaw };
+    return { group: rootGroup, modelRoot, hitMesh, mixer, rig, questionSprite, animations, floatY, isPlaceholder, baseYaw };
   }
 
   function createClassicPieceMesh(color, type) {
@@ -1876,6 +2186,8 @@
       modelRoot: built.modelRoot,
       hitMesh: built.hitMesh,
       mixer: built.mixer,
+      rig: built.rig || null,
+      questionSprite: built.questionSprite || null,
       animations: built.animations,
       floatY: built.floatY,
       isPlaceholder: built.isPlaceholder,
@@ -1887,6 +2199,7 @@
       r,
       c,
       phase: (r * 7 + c * 11) * 0.45,
+      nextIdleFxAt: performance.now() + 900 + Math.random() * 4800,
       anim: null,
       wobbleEnd: 0,
       dangerSprite: null,
@@ -2175,6 +2488,119 @@
       endScale: 2.0,
       startOpacity: 0.72,
     });
+  }
+
+  function spawnIdleSkillFX(entry) {
+    if (!fxGroup || !sharedGeos.idleSpark || activeFxParticles.length > 38) return;
+    const pKey = `${entry.color}_${entry.type}`;
+    const px = entry.group.position.x;
+    const py = entry.group.position.y;
+    const pz = entry.group.position.z;
+
+    const addMote = (colorHex, ox, oy, oz, vx, vy, vz, life, gravity = -0.35, scale = 1.0) => {
+      const m = new THREE.Mesh(
+        sharedGeos.idleSpark,
+        new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.92 })
+      );
+      m.position.set(px + ox, py + oy, pz + oz);
+      m.scale.setScalar(scale);
+      fxGroup.add(m);
+      activeFxParticles.push({
+        mesh: m,
+        sharedGeo: true,
+        vx,
+        vy,
+        vz,
+        gravity,
+        rotSpd: (Math.random() - 0.5) * 9,
+        age: 0,
+        life,
+      });
+    };
+
+    const addMiniRing = (colorHex, yOff, endScale) => {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.14, 0.21, 20),
+        new THREE.MeshBasicMaterial({
+          color: colorHex,
+          transparent: true,
+          opacity: 0.72,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(px, py + yOff, pz);
+      fxGroup.add(ring);
+      activeFxRings.push({
+        mesh: ring,
+        age: 0,
+        life: 0.72,
+        startScale: 0.55,
+        endScale,
+        startOpacity: 0.72,
+      });
+    };
+
+    if (pKey === 'w_q') {
+      // ⚡ Pikachu cheek electric crackle + mini golden aura!
+      for (let i = 0; i < 4; i++) {
+        const ang = (i / 4) * Math.PI * 2 + Math.random() * 0.5;
+        addMote(i % 2 === 0 ? 0xffffff : 0xffd166, Math.cos(ang) * 0.28, 0.56 + Math.random() * 0.24, Math.sin(ang) * 0.28, Math.cos(ang) * 0.72, 0.72, Math.sin(ang) * 0.72, 0.56, 1.8, 1.1);
+      }
+      addMiniRing(0xffd166, 0.34, 2.0);
+    } else if (pKey === 'w_r') {
+      // 🔥 Charmander rising warm tail embers!
+      for (let i = 0; i < 3; i++) {
+        addMote(i === 0 ? 0xff5a1f : 0xffbe0b, (Math.random() - 0.5) * 0.30, 0.48 + Math.random() * 0.22, (Math.random() - 0.5) * 0.30, (Math.random() - 0.5) * 0.22, 0.92, (Math.random() - 0.5) * 0.22, 0.80, -0.55, 1.1);
+      }
+    } else if (pKey === 'w_b') {
+      // 🌿 Bulbasaur emerald leaf sparkles!
+      for (let i = 0; i < 3; i++) {
+        addMote(i === 0 ? 0x10b981 : 0x6ee7b7, (Math.random() - 0.5) * 0.36, 0.58, (Math.random() - 0.5) * 0.36, (Math.random() - 0.5) * 0.32, 0.72, (Math.random() - 0.5) * 0.32, 0.88, -0.28, 1.05);
+      }
+    } else if (pKey === 'w_n') {
+      // 💧 Greninja swirling water-shuriken mist + water ring!
+      for (let i = 0; i < 4; i++) {
+        const ang = (i / 4) * Math.PI * 2 + Math.random();
+        addMote(i === 0 ? 0xe0f2fe : 0x0ea5e9, Math.cos(ang) * 0.34, 0.62, Math.sin(ang) * 0.34, -Math.sin(ang) * 0.58, 0.62, Math.cos(ang) * 0.58, 0.74, 0.35, 1.0);
+      }
+      addMiniRing(0x38bdf8, 0.42, 1.9);
+    } else if (pKey === 'w_p') {
+      // ✨ Eevee golden Swift starlight!
+      for (let i = 0; i < 2; i++) {
+        addMote(0xfde047, (Math.random() - 0.5) * 0.32, 0.60, (Math.random() - 0.5) * 0.32, (Math.random() - 0.5) * 0.28, 0.72, (Math.random() - 0.5) * 0.28, 0.76, -0.35, 1.0);
+      }
+    } else if (pKey === 'b_q') {
+      // 💖 Mew floating pink psychic star dance + delicate halo!
+      for (let i = 0; i < 4; i++) {
+        const ang = (i / 4) * Math.PI * 2 + Math.random();
+        addMote(i % 2 === 0 ? 0xfbcfe8 : 0xec4899, Math.cos(ang) * 0.34, 0.56 + Math.random() * 0.28, Math.sin(ang) * 0.34, Math.cos(ang) * 0.36, 0.78, Math.sin(ang) * 0.36, 0.92, -0.45, 1.15);
+      }
+      addMiniRing(0xf472b6, 0.28, 2.2);
+    } else if (pKey === 'b_r') {
+      // 🦈 Garchomp fierce blue dragon aura!
+      for (let i = 0; i < 3; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        addMote(i === 0 ? 0x67e8f9 : 0x2563eb, Math.cos(ang) * 0.36, 0.66, Math.sin(ang) * 0.36, Math.cos(ang) * 0.40, 0.92, Math.sin(ang) * 0.40, 0.76, -0.35, 1.15);
+      }
+    } else if (pKey === 'b_b') {
+      // 🛡️ Wobbuffet shimmering cyan Counter shield!
+      addMiniRing(0x38bdf8, 0.46, 2.05);
+      for (let i = 0; i < 2; i++) {
+        addMote(0x7dd3fc, (Math.random() - 0.5) * 0.32, 0.66, (Math.random() - 0.5) * 0.32, 0, 0.72, 0, 0.70, -0.35, 1.0);
+      }
+    } else if (pKey === 'b_n') {
+      // 👻 Mimikyu spooky-cute purple ghost wisps!
+      for (let i = 0; i < 3; i++) {
+        addMote(i === 0 ? 0xf0abfc : 0x9333ea, (Math.random() - 0.5) * 0.34, 0.52, (Math.random() - 0.5) * 0.34, (Math.random() - 0.5) * 0.26, 0.78, (Math.random() - 0.5) * 0.26, 0.88, -0.45, 1.1);
+      }
+    } else if (pKey === 'w_k' || pKey === 'b_k') {
+      // 👑 Ash / Cynthia champion aura sparkle!
+      for (let i = 0; i < 2; i++) {
+        addMote(pKey === 'w_k' ? 0xffd166 : 0xc084fc, (Math.random() - 0.5) * 0.36, 1.15, (Math.random() - 0.5) * 0.36, (Math.random() - 0.5) * 0.22, 0.50, (Math.random() - 0.5) * 0.22, 0.80, -0.25, 0.95);
+      }
+    }
   }
 
   function spawnTrailSpark(x, y, z, colorHex, size = 0.085, vy = 1.2) {
@@ -3270,9 +3696,19 @@
       } else {
         const isSelected = key === selKey;
         const tileLift = tileEntries[entry.r] ? tileEntries[entry.r][entry.c].curY : 0;
-        // Selected Pokémon playfully bounces & turns slightly toward the camera ("ready coach!")
+        const pKey = `${entry.color}_${entry.type}`;
+        // Selected Pokémon playfully bounces & turns straight toward the camera ("ready coach!")
         const hop = isSelected ? 0.14 + Math.abs(Math.sin(t * 5.6)) * 0.14 : 0;
-        const hover = entry.floatY > 0 ? Math.sin(t * 2.8 + entry.phase) * 0.045 : 0;
+
+        // 💖 Mew playful aerial figure-8 flying dance right over her square!
+        let danceX = 0;
+        let danceZ = 0;
+        let hover = entry.floatY > 0 ? Math.sin(t * 2.8 + entry.phase) * 0.045 : 0;
+        if (entry.theme === 'pokemon' && pKey === 'b_q') {
+          danceX = Math.sin(t * 1.9 + entry.phase) * 0.12;
+          danceZ = Math.sin(t * 3.8 + entry.phase) * 0.055;
+          hover = 0.06 + Math.sin(t * 2.9 + entry.phase) * 0.06;
+        }
 
         let wobbleX = 0;
         if (entry.wobbleEnd > now) {
@@ -3280,18 +3716,52 @@
           wobbleX = Math.sin(rem * Math.PI * 6) * 0.14 * rem;
         }
 
-        entry.group.position.x += (baseW.x + wobbleX - entry.group.position.x) * Math.min(1, 16 * dt);
-        entry.group.position.z += (baseW.z - entry.group.position.z) * Math.min(1, 16 * dt);
-        entry.group.position.y += (tileBaseTopY + tileLift + hop + hover - entry.group.position.y) * Math.min(1, 16 * dt);
+        entry.group.position.x += (baseW.x + danceX + wobbleX - entry.group.position.x) * Math.min(1, 14 * dt);
+        entry.group.position.z += (baseW.z + danceZ - entry.group.position.z) * Math.min(1, 14 * dt);
+        entry.group.position.y += (tileBaseTopY + tileLift + hop + hover - entry.group.position.y) * Math.min(1, 14 * dt);
 
         if (isSelected && entry.theme === 'pokemon') {
           desiredYaw = camCur.theta;
+        } else if (entry.theme === 'pokemon' && pKey === 'b_q') {
+          // Mew twists playfully as she glides in her aerial figure-8!
+          desiredYaw = entry.baseYaw + Math.sin(t * 1.9 + entry.phase) * 0.34;
         }
 
-        // Lively subtle breathing for Pokémon without skeletal idle loops & for Chibi Trainers
-        if (entry.modelRoot && entry.theme === 'pokemon' && !entry.mixer) {
-          const breath = Math.sin(t * 2.8 + entry.phase) * 0.028;
-          entry.modelRoot.scale.set(1 - breath * 0.35, 1 + breath, 1 - breath * 0.35);
+        // Real 3D skeletal bone animations (Mew curled ribbon tail, Psyduck dazed head-shake + "?", Pikachu/Eevee/Charmander/Garchomp tails!)
+        if (entry.theme === 'pokemon' && !entry.isPlaceholder) {
+          updateProceduralPokemonIdle(entry, t, isSelected);
+        }
+
+        // Lively body motion & periodic signature idle micro-skills for every Pokémon!
+        if (entry.modelRoot && entry.theme === 'pokemon' && !entry.isPlaceholder) {
+          if (pKey === 'b_q') {
+            entry.modelRoot.rotation.z = -Math.cos(t * 1.9 + entry.phase) * 0.15;
+            entry.modelRoot.rotation.x = Math.sin(t * 2.9 + entry.phase) * 0.10;
+            const breath = Math.sin(t * 3.0 + entry.phase) * 0.025;
+            entry.modelRoot.scale.set(1 - breath * 0.3, 1 + breath, 1 - breath * 0.3);
+          } else if (pKey === 'b_b') {
+            // 🛡️ Wobbuffet comical bouncy rubbery salute sway!
+            const boing = Math.sin(t * 3.4 + entry.phase) * 0.055;
+            entry.modelRoot.scale.set(1 - boing * 0.55, 1 + boing, 1 - boing * 0.55);
+            entry.modelRoot.rotation.z = Math.sin(t * 2.4 + entry.phase) * 0.11;
+            entry.modelRoot.rotation.x = 0;
+          } else if (!entry.mixer) {
+            const breath = Math.sin(t * 2.9 + entry.phase) * 0.030;
+            entry.modelRoot.scale.set(1 - breath * 0.35, 1 + breath, 1 - breath * 0.35);
+            entry.modelRoot.rotation.z = pKey === 'b_p' ? Math.sin(t * 2.4 + entry.phase) * 0.06 : 0;
+            entry.modelRoot.rotation.x = 0;
+          } else if (pKey === 'b_n') {
+            entry.modelRoot.rotation.z = Math.sin(t * 2.2 + entry.phase) * 0.06;
+          }
+
+          // Periodic signature idle elemental micro-skill sparkles!
+          if (now >= (entry.nextIdleFxAt || 0)) {
+            const interval = pKey === 'b_q' ? 1400 : pKey === 'w_q' ? 1900 : (entry.type === 'p' ? 4200 : 2500);
+            entry.nextIdleFxAt = now + interval + Math.random() * 2000;
+            if (pKey !== 'b_p') {
+              spawnIdleSkillFX(entry);
+            }
+          }
         } else if (entry.isPlaceholder && entry.modelRoot) {
           entry.modelRoot.rotation.y += dt * 3.5;
         }
@@ -3411,14 +3881,14 @@
       const prog = p.age / p.life;
       if (prog >= 1) {
         fxGroup.remove(p.mesh);
-        p.mesh.geometry.dispose();
+        if (!p.sharedGeo) p.mesh.geometry.dispose();
         p.mesh.material.dispose();
         activeFxParticles.splice(i, 1);
       } else {
         p.mesh.position.x += p.vx * dt;
         p.mesh.position.y += p.vy * dt;
         p.mesh.position.z += p.vz * dt;
-        p.vy -= 9.5 * dt;
+        p.vy -= (p.gravity !== undefined ? p.gravity : 9.5) * dt;
         p.mesh.rotation.x += p.rotSpd * dt;
         p.mesh.rotation.y += p.rotSpd * dt;
         p.mesh.material.opacity = 1 - prog;
@@ -3467,6 +3937,8 @@
     dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(tileBaseTopY + 0.62));
     ndc = new THREE.Vector2();
     tmpHit = new THREE.Vector3();
+    rigEuler = new THREE.Euler();
+    rigQuat = new THREE.Quaternion();
 
     scene = new THREE.Scene();
 
