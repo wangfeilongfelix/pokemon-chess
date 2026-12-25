@@ -14,7 +14,7 @@
   'use strict';
 
   const ROLE_SYMBOLS = { k: '♔', q: '♕', r: '♖', b: '♗', n: '♘', p: '♙' };
-  const MODEL_VER = 'v29';
+  const MODEL_VER = 'v30';
 
   // Target 3D sizes (world units, 1 square = 1.0) & per-model orientation/animation tuning
   // Every model is normalized via preRotX/preRotY (YXZ order) so at yaw = 0 it stands upright (+Y) facing straight toward +Z!
@@ -3696,7 +3696,7 @@
         entry.group.position.x += (dragWorldPos.x - entry.group.position.x) * Math.min(1, 22 * dt);
         entry.group.position.z += (dragWorldPos.z - entry.group.position.z) * Math.min(1, 22 * dt);
         entry.group.position.y += (tileBaseTopY + 0.62 - entry.group.position.y) * Math.min(1, 18 * dt);
-        desiredYaw = camCur.theta; // Look happily at player while carried!
+        desiredYaw = entry.baseYaw; // Stay facing forward toward the battlefield while carried!
       } else if (entry.anim) {
         const a = entry.anim;
         const elapsed = now - a.startTime;
@@ -3883,10 +3883,8 @@
         entry.group.position.z += (baseW.z + danceZ - entry.group.position.z) * Math.min(1, 14 * dt);
         entry.group.position.y += (tileBaseTopY + tileLift + hop + hover - entry.group.position.y) * Math.min(1, 14 * dt);
 
-        if (isSelected && entry.theme === 'pokemon') {
-          desiredYaw = camCur.theta;
-        } else if (entry.theme === 'pokemon' && pKey === 'b_q') {
-          // Mew twists playfully as she glides in her aerial figure-8!
+        if (entry.theme === 'pokemon' && pKey === 'b_q') {
+          // Mew twists playfully as she glides in her aerial figure-8 (while still facing the rival team)!
           desiredYaw = entry.baseYaw + Math.sin(t * 1.9 + entry.phase) * 0.34;
         }
 
