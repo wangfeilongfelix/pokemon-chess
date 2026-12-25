@@ -14,20 +14,21 @@
   'use strict';
 
   const ROLE_SYMBOLS = { k: '♔', q: '♕', r: '♖', b: '♗', n: '♘', p: '♙' };
-  const MODEL_VER = 'v17';
+  const MODEL_VER = 'v24';
 
   // Target 3D sizes (world units, 1 square = 1.0) & per-model orientation/animation tuning
+  // Every model is normalized via preRotX/preRotY (YXZ order) so at yaw = 0 it stands upright (+Y) facing straight toward +Z!
   const MODEL_SPECS = {
-    w_q: { targetH: 1.02, maxFoot: 0.90, floatY: 0.0,  preRotX: 0,           preRotY: 0,       useIdleAnim: false, scaleBoost: 1.14 }, // 皮卡丘 Pikachu
-    w_r: { targetH: 0.98, maxFoot: 0.88, floatY: 0.0,  preRotX: 0,           preRotY: 0,       useIdleAnim: false, scaleBoost: 1.04 }, // 小火龙 Charmander
-    w_b: { targetH: 0.78, maxFoot: 0.88, floatY: 0.0,  preRotX: 0,           preRotY: 0,       useIdleAnim: true,  scaleBoost: 1.0  }, // 妙蛙种子 Bulbasaur
-    w_n: { targetH: 1.10, maxFoot: 0.92, floatY: 0.0,  preRotX: -Math.PI/2,  preRotY: Math.PI, useIdleAnim: true,  scaleBoost: 1.04 }, // 甲贺忍蛙 Greninja
-    w_p: { targetH: 0.76, maxFoot: 0.80, floatY: 0.0,  preRotX: 0,           preRotY: 0,       useIdleAnim: false, scaleBoost: 1.0  }, // 伊布 Eevee
-    b_q: { targetH: 1.02, maxFoot: 1.04, floatY: 0.20, preRotX: 0,           preRotY: 0,       useIdleAnim: false, scaleBoost: 1.72 }, // 梦幻 Mew (regal floating Queen!)
-    b_r: { targetH: 1.24, maxFoot: 0.94, floatY: 0.0,  preRotX: 0,           preRotY: 0,       useIdleAnim: false, scaleBoost: 1.0  }, // 烈咬陆鲨 Garchomp
-    b_b: { targetH: 0.96, maxFoot: 0.82, floatY: 0.0,  preRotX: 0,           preRotY: 0,       useIdleAnim: false, scaleBoost: 1.0  }, // 果然翁 Wobbuffet
-    b_n: { targetH: 0.88, maxFoot: 0.84, floatY: 0.0,  preRotX: 0,           preRotY: 0,       useIdleAnim: true,  scaleBoost: 1.08 }, // 谜拟Q Mimikyu
-    b_p: { targetH: 0.78, maxFoot: 0.78, floatY: 0.0,  preRotX: 0,           preRotY: 0,       useIdleAnim: false, scaleBoost: 1.0  }, // 可达鸭 Psyduck
+    w_q: { targetH: 1.06, maxFoot: 0.90, floatY: 0.0,  preRotX: -Math.PI/2, preRotY: 0, useIdleAnim: false, scaleBoost: 1.08 }, // 皮卡丘 Pikachu (upright on feet, facing +Z!)
+    w_r: { targetH: 0.98, maxFoot: 0.88, floatY: 0.0,  preRotX: 0,          preRotY: 0, useIdleAnim: false, scaleBoost: 1.04 }, // 小火龙 Charmander
+    w_b: { targetH: 0.78, maxFoot: 0.88, floatY: 0.0,  preRotX: 0,          preRotY: 0, useIdleAnim: true,  scaleBoost: 1.0  }, // 妙蛙种子 Bulbasaur
+    w_n: { targetH: 1.18, maxFoot: 0.90, floatY: 0.0,  preRotX: 0,          preRotY: 0, useIdleAnim: true,  scaleBoost: 1.05 }, // 甲贺忍蛙 Greninja (tall upright defaultwait01_loop, facing +Z!)
+    w_p: { targetH: 0.76, maxFoot: 0.80, floatY: 0.0,  preRotX: 0,          preRotY: 0, useIdleAnim: false, scaleBoost: 1.0  }, // 伊布 Eevee
+    b_q: { targetH: 1.02, maxFoot: 1.04, floatY: 0.20, preRotX: 0,          preRotY: 0, useIdleAnim: false, scaleBoost: 1.72 }, // 梦幻 Mew (regal floating Queen!)
+    b_r: { targetH: 1.24, maxFoot: 0.94, floatY: 0.0,  preRotX: 0,          preRotY: 0, useIdleAnim: false, scaleBoost: 1.0  }, // 烈咬陆鲨 Garchomp
+    b_b: { targetH: 0.96, maxFoot: 0.82, floatY: 0.0,  preRotX: 0,          preRotY: 0, useIdleAnim: false, scaleBoost: 1.0  }, // 果然翁 Wobbuffet
+    b_n: { targetH: 0.88, maxFoot: 0.84, floatY: 0.0,  preRotX: 0,          preRotY: 0, useIdleAnim: true,  scaleBoost: 1.08 }, // 谜拟Q Mimikyu
+    b_p: { targetH: 0.78, maxFoot: 0.78, floatY: 0.0,  preRotX: 0,          preRotY: 0, useIdleAnim: false, scaleBoost: 1.0  }, // 可达鸭 Psyduck
   };
 
   const POKEMON_MODEL_KEYS = Object.keys(MODEL_SPECS);
@@ -876,8 +877,9 @@
     if (!spec || !spec.useIdleAnim) return null;
     if (!animations || animations.length === 0) return null;
     const preferredPatterns = [
-      /battlewait01_loop/i,
+      /00000_defaultwait01_loop/i,
       /defaultwait01_loop/i,
+      /battlewait01_loop/i,
       /aidle/i,
       /idle/i,
       /wait/i,
@@ -977,6 +979,7 @@
           ? THREE.SkeletonUtils.clone(raw)
           : raw.clone(true);
         const probeOrient = new THREE.Group();
+        probeOrient.rotation.order = 'YXZ';
         probeOrient.rotation.set(spec.preRotX || 0, spec.preRotY || 0, 0);
         probeOrient.add(probeClone);
 
@@ -1042,6 +1045,7 @@
     });
 
     const orientGroup = new THREE.Group();
+    orientGroup.rotation.order = 'YXZ';
     orientGroup.rotation.set(tpl.preRotX, tpl.preRotY, 0);
     orientGroup.add(cloned);
 
@@ -1051,6 +1055,7 @@
     normGroup.add(orientGroup);
 
     const wrapper = new THREE.Group();
+    wrapper.rotation.order = 'YXZ';
     wrapper.add(normGroup);
 
     let mixer = null;
@@ -1081,6 +1086,7 @@
         inst.wrapper.rotation.y = entry.baseYaw;
         entry.group.add(inst.wrapper);
         entry.modelRoot = inst.wrapper;
+        entry.currentYaw = entry.baseYaw;
         entry.mixer = inst.mixer;
         entry.animations = inst.animations;
         entry.floatY = inst.floatY;
@@ -1092,6 +1098,7 @@
   // ==================== CUSTOM 3D CHIBI TRAINERS (ASH & CYNTHIA — BDSP SWITCH STYLE!) ====================
   function createChibiTrainerModel(color) {
     const rootGroup = new THREE.Group();
+    rootGroup.rotation.order = 'YXZ';
     const isAsh = color === 'w';
 
     const skinMat = new THREE.MeshStandardMaterial({ color: isAsh ? 0xffddc2 : 0xffe6d5, roughness: 0.55 });
@@ -1662,7 +1669,19 @@
   }
 
   // ==================== PIECE ENTITY FACTORY ====================
-  function createPokemonBattleEntity(color, type) {
+  function computeBaseYaw(color, c) {
+    const isPlayerBottom = isFlipped ? (color === 'b') : (color === 'w');
+    const dc = isFlipped ? 7 - c : c;
+    const inwardSign = dc < 4 ? 1 : -1;
+    // Opponent (top) faces toward the player with a slight heroic inward angle;
+    // Player (bottom) stands in a natural 3/4 showcase stance so kids see cute faces & profiles instead of butts!
+    if (!isPlayerBottom) {
+      return inwardSign * 0.16;
+    }
+    return inwardSign * (Math.PI * 0.24);
+  }
+
+  function createPokemonBattleEntity(color, type, c) {
     const rootGroup = new THREE.Group();
     const key = `${color}_${type}`;
 
@@ -1681,8 +1700,7 @@
 
     // 3. Full 3D Character Model standing directly ON TOP of the luminous chess emblem!
     // Facing direction adapts cleanly whether player is White (Ash bottom) or Black (Cynthia bottom)!
-    const isPlayerBottom = isFlipped ? (color === 'b') : (color === 'w');
-    const baseYaw = isPlayerBottom ? Math.PI * 0.90 : -0.10;
+    const baseYaw = computeBaseYaw(color, c);
 
     let modelRoot = null;
     let mixer = null;
@@ -1828,7 +1846,7 @@
   function createPieceEntry(color, type, theme, r, c) {
     const built = theme === 'classic'
       ? createClassicPieceMesh(color, type)
-      : createPokemonBattleEntity(color, type);
+      : createPokemonBattleEntity(color, type, c);
 
     const pos = rcToWorld(r, c);
     built.group.position.set(pos.x, tileBaseTopY, pos.z);
@@ -2638,6 +2656,7 @@
             const toW = rcToWorld(r, c);
             entry.r = r;
             entry.c = c;
+            entry.baseYaw = computeBaseYaw(piece.color, c);
             entry.hitMesh.userData.sq = { r, c };
             // Signature Per-Pokémon 3D Movement Animation!
             const moveYaw = Math.atan2(toW.x - fromW.x, toW.z - fromW.z);
@@ -2790,17 +2809,17 @@
 
     if (hits.length > 0) {
       const hitSq = hits[0].object.userData.sq;
-      // If a tall selected Pokémon overlaps an empty legal square right behind it, prefer the legal square!
+      // If a piece is selected and the user taps a glowing legal destination square whose
+      // lower edge is overlapped by a tall piece standing in front of it, prefer the legal square!
       if (
         opts.selectedSq &&
         opts.legalTargets &&
         planeSq &&
-        hitSq.r === opts.selectedSq.r &&
-        hitSq.c === opts.selectedSq.c &&
         (planeSq.r !== hitSq.r || planeSq.c !== hitSq.c)
       ) {
         const isPlaneLegal = opts.legalTargets.some((m) => m.to.r === planeSq.r && m.to.c === planeSq.c);
-        if (isPlaneLegal) return planeSq;
+        const isHitLegal = opts.legalTargets.some((m) => m.to.r === hitSq.r && m.to.c === hitSq.c);
+        if (isPlaneLegal && !isHitLegal) return planeSq;
       }
       return { r: hitSq.r, c: hitSq.c };
     }
@@ -3247,7 +3266,7 @@
         entry.group.position.y += (tileBaseTopY + tileLift + hop + hover - entry.group.position.y) * Math.min(1, 16 * dt);
 
         if (isSelected && entry.theme === 'pokemon') {
-          desiredYaw = camCur.theta + (entry.color === 'w' ? 0.25 : 0);
+          desiredYaw = camCur.theta;
         }
 
         // Lively subtle breathing for Pokémon without skeletal idle loops & for Chibi Trainers
