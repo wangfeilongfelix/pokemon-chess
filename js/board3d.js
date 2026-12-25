@@ -14,7 +14,7 @@
   'use strict';
 
   const ROLE_SYMBOLS = { k: '♔', q: '♕', r: '♖', b: '♗', n: '♘', p: '♙' };
-  const MODEL_VER = 'v30';
+  const MODEL_VER = 'v32';
 
   // Target 3D sizes (world units, 1 square = 1.0) & per-model orientation/animation tuning
   // Every model is normalized via preRotX/preRotY (YXZ order) so at yaw = 0 it stands upright (+Y) facing straight toward +Z!
@@ -202,6 +202,8 @@
 
     // Clear active pieces so they cleanly rebuild at flipped squares & facing directions
     for (const oldEntry of activePieces.values()) {
+      if (oldEntry.anim && oldEntry.anim.vineGrapple) disposeVineGrapple(oldEntry.anim.vineGrapple);
+      if (oldEntry.anim && oldEntry.anim.shadowPool) fxGroup.remove(oldEntry.anim.shadowPool);
       piecesGroup.remove(oldEntry.group);
     }
     activePieces.clear();
@@ -848,6 +850,8 @@
 
     sharedGeos.hitCylinder = new THREE.CylinderGeometry(0.38, 0.38, 0.84, 10);
     sharedGeos.idleSpark = new THREE.OctahedronGeometry(0.098, 0);
+    sharedGeos.waterDrop = new THREE.SphereGeometry(0.082, 8, 8);
+    sharedGeos.vineSeg = new THREE.CylinderGeometry(0.036, 0.044, 1.0, 7);
 
     // Crisp pointed 3D leaf blade geometry for Bulbasaur's Razor Leaf (飞叶快刀)!
     const leafShape = new THREE.Shape();
@@ -2730,6 +2734,196 @@
     }
   }
 
+  function spawnWaterSplash(x, z, heavy = true) {
+    if (!fxGroup) return;
+    // Double expanding translucent cyan & foam-white water ripple rings!
+    for (let i = 0; i < 2; i++) {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.18, 0.31, 28),
+        new THREE.MeshBasicMaterial({
+          color: i === 0 ? 0x38bdf8 : 0xe0f2fe,
+          transparent: true,
+          opacity: heavy ? 0.92 : 0.78,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(x, tileBaseTopY + 0.032 + i * 0.012, z);
+      fxGroup.add(ring);
+      activeFxRings.push({
+        mesh: ring,
+        age: -i * 0.07,
+        life: heavy ? 0.62 : 0.48,
+        startScale: 0.42,
+        endScale: (heavy ? 2.85 : 2.15) + i * 0.35,
+        startOpacity: heavy ? 0.92 : 0.78,
+      });
+    }
+
+    // Arcing 3D water-splash fountain droplets spraying up & outward!
+    const count = heavy ? 16 : 10;
+    const dropGeo = sharedGeos.waterDrop || new THREE.SphereGeometry(0.082, 8, 8);
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.32;
+      const spd = (heavy ? 1.55 : 1.15) + Math.random() * 1.35;
+      const col = i % 3 === 0 ? 0xe0f2fe : i % 3 === 1 ? 0x38bdf8 : 0x0ea5e9;
+      const m = new THREE.Mesh(
+        dropGeo,
+        new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.92 })
+      );
+      m.position.set(x + Math.cos(ang) * 0.14, tileBaseTopY + 0.16, z + Math.sin(ang) * 0.14);
+      const bScale = (heavy ? 1.05 : 0.85) + Math.random() * 0.45;
+      m.scale.setScalar(bScale);
+      fxGroup.add(m);
+      activeFxParticles.push({
+        mesh: m,
+        sharedGeo: !!sharedGeos.waterDrop,
+        baseScale: bScale,
+        vx: Math.cos(ang) * spd,
+        vy: (heavy ? 3.2 : 2.35) + Math.random() * 1.9,
+        vz: Math.sin(ang) * spd,
+        gravity: 11.2,
+        rotSpd: 4,
+        age: 0,
+        life: 0.52 + Math.random() * 0.24,
+      });
+    }
+  }
+
+  function spawnQuickAttackFlash(fromW, toW) {
+    if (!fxGroup) return;
+    const start = new THREE.Vector3(fromW.x, tileBaseTopY + 0.48, fromW.z);
+    const end = new THREE.Vector3(toW.x, tileBaseTopY + 0.48, toW.z);
+    const flashGroup = new THREE.Group();
+
+    // 1. Blazing white-gold central electric speed streak + 2 jagged zigzag Quick Attack arcs!
+    const coreCurve = new THREE.LineCurve3(start, end);
+    const coreTube = new THREE.Mesh(
+      new THREE.TubeGeometry(coreCurve, 12, 0.075, 6, false),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95 })
+    );
+    flashGroup.add(coreTube);
+
+    for (let b = 0; b < 2; b++) {
+      const pts = [];
+      const segs = 10;
+      for (let i = 0; i <= segs; i++) {
+        const u = i / segs;
+        const pt = new THREE.Vector3().lerpVectors(start, end, u);
+        if (i > 0 && i < segs) {
+          const sign = i % 2 === 0 ? 1 : -1;
+          const amp = (b === 0 ? 0.24 : 0.34) * Math.sin(u * Math.PI);
+          pt.x += sign * amp * (b === 0 ? 0.8 : -0.7);
+          pt.y += (Math.random() - 0.35) * 0.28 + Math.sin(u * Math.PI) * 0.14;
+          pt.z += sign * amp * (b === 0 ? -0.6 : 0.8);
+        }
+        pts.push(pt);
+      }
+      const bolt = new THREE.Mesh(
+        new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 18, b === 0 ? 0.056 : 0.036, 6, false),
+        new THREE.MeshBasicMaterial({ color: b === 0 ? 0xffd166 : 0x7dd3fc, transparent: true, opacity: 0.96 })
+      );
+      flashGroup.add(bolt);
+    }
+
+    // 2. Three glowing golden anime speed-afterimages (电光残影) along the dash!
+    for (let k = 1; k <= 3; k++) {
+      const u = k * 0.24;
+      const ghost = new THREE.Mesh(
+        new THREE.SphereGeometry(0.24, 12, 10),
+        new THREE.MeshBasicMaterial({ color: k === 3 ? 0xfff59d : 0xffd166, transparent: true, opacity: 0.42 + k * 0.12 })
+      );
+      ghost.position.lerpVectors(start, end, u);
+      ghost.scale.set(0.85, 1.15, 1.35);
+      ghost.lookAt(end);
+      flashGroup.add(ghost);
+    }
+
+    fxGroup.add(flashGroup);
+    activeSkillAttacks.push({ kind: 'beam', mesh: flashGroup, age: 0, life: 0.58 });
+
+    // 3. Departure electric charge shock-ring + burst sparks along the path!
+    spawnLandingDust(fromW.x, fromW.z, 0xffd166);
+    for (let i = 0; i < 8; i++) {
+      const u = (i + 0.5) / 8;
+      const sx = fromW.x + (toW.x - fromW.x) * u;
+      const sz = fromW.z + (toW.z - fromW.z) * u;
+      spawnTrailSpark(sx, tileBaseTopY + 0.45, sz, i % 2 === 0 ? 0xffffff : 0xffd166, 0.095, 1.35);
+    }
+  }
+
+  function createVineGrappleGroup(toW) {
+    const group = new THREE.Group();
+    const vineGeo = sharedGeos.vineSeg || new THREE.CylinderGeometry(0.036, 0.044, 1.0, 7);
+    const matL = new THREE.MeshBasicMaterial({ color: 0x16a34a, transparent: true, opacity: 0.96 });
+    const matR = new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.96 });
+    const tipGeo = new THREE.ConeGeometry(0.085, 0.21, 6);
+    const tipMat = new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.98 });
+
+    const vineL = new THREE.Mesh(vineGeo, matL);
+    const vineR = new THREE.Mesh(vineGeo, matR);
+    const tipL = new THREE.Mesh(tipGeo, tipMat);
+    const tipR = new THREE.Mesh(tipGeo, tipMat);
+
+    // Emerald grapple anchor target ring on the destination tile!
+    const anchorRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.24, 0.38, 24),
+      new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.92, side: THREE.DoubleSide, depthWrite: false })
+    );
+    anchorRing.rotation.x = -Math.PI / 2;
+    anchorRing.position.set(toW.x, tileBaseTopY + 0.038, toW.z);
+    anchorRing.visible = false;
+
+    group.add(vineL, vineR, tipL, tipR, anchorRing);
+    fxGroup.add(group);
+    return {
+      group,
+      vineL,
+      vineR,
+      tipL,
+      tipR,
+      anchorRing,
+      latched: false,
+      sharedVineGeo: !!sharedGeos.vineSeg,
+    };
+  }
+
+  function updateSingleVineMesh(vineMesh, tipMesh, x1, y1, z1, x2, y2, z2) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const dz = z2 - z1;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 0.04) {
+      vineMesh.visible = false;
+      tipMesh.visible = false;
+      return;
+    }
+    vineMesh.visible = true;
+    tipMesh.visible = true;
+    vineMesh.position.set((x1 + x2) * 0.5, (y1 + y2) * 0.5, (z1 + z2) * 0.5);
+    vineMesh.scale.set(1, len, 1);
+    const dir = new THREE.Vector3(dx / len, dy / len, dz / len);
+    vineMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    tipMesh.position.set(x2, y2, z2);
+    tipMesh.quaternion.copy(vineMesh.quaternion);
+  }
+
+  function disposeVineGrapple(vg) {
+    if (!vg) return;
+    fxGroup.remove(vg.group);
+    if (!vg.sharedVineGeo) {
+      vg.vineL.geometry.dispose();
+      vg.vineR.geometry.dispose();
+    }
+    vg.vineL.material.dispose();
+    vg.vineR.material.dispose();
+    vg.tipL.geometry.dispose();
+    vg.tipL.material.dispose();
+    vg.anchorRing.geometry.dispose();
+    vg.anchorRing.material.dispose();
+  }
+
   function spawnTrailSpark(x, y, z, colorHex, size = 0.085, vy = 1.2) {
     const m = new THREE.Mesh(
       new THREE.OctahedronGeometry(size, 0),
@@ -2875,23 +3069,26 @@
         });
       }
     } else if (pieceKey === 'w_n') {
-      // 💧 GRENINJA WATER SHURIKEN: Spinning glowing 4-blade cyan 3D Water Shuriken!
+      // 💧 GRENINJA GIANT ASH-GRENINJA WATER SHURIKEN: Gleaming 4-blade cyan-white spinning shuriken + water ring!
       const star = new THREE.Group();
-      const mat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.95 });
+      const mat = new THREE.MeshBasicMaterial({ color: 0x0ea5e9, transparent: true, opacity: 0.96 });
+      const edgeMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.92, side: THREE.DoubleSide });
       const coreMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
       for (let i = 0; i < 4; i++) {
-        const blade = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.46, 4), mat);
+        const blade = new THREE.Mesh(new THREE.ConeGeometry(0.155, 0.62, 4), mat);
         blade.rotation.z = (i * Math.PI) / 2;
-        blade.position.set(Math.sin((-i * Math.PI) / 2) * 0.22, Math.cos((-i * Math.PI) / 2) * 0.22, 0);
+        blade.position.set(Math.sin((-i * Math.PI) / 2) * 0.28, Math.cos((-i * Math.PI) / 2) * 0.28, 0);
         star.add(blade);
       }
-      star.add(new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), coreMat));
+      const aura = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.44, 24), edgeMat);
+      star.add(aura);
+      star.add(new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 12), coreMat));
       star.rotation.x = Math.PI / 2;
       star.position.copy(start);
       fxGroup.add(star);
       activeSkillAttacks.push({
         kind: 'proj', mesh: star, start: start.clone(), end: end.clone(),
-        arcH: 0.25, spin: 24, grow: false, age: 0, life: 0.34,
+        arcH: 0.30, spin: 28, grow: false, trailColor: 0x38bdf8, age: 0, life: 0.46,
       });
     } else if (pieceKey === 'w_b') {
       // 🌿 BULBASAUR VINE WHIP: Twin glowing emerald 3D vine lashes!
@@ -3174,11 +3371,12 @@
 
         if (!snap.isReviewing && snap.theme === 'pokemon') {
           // 3-BEAT CINEMATIC SKILL COMBAT:
-          // Beat 1 (0..340ms): Attacker fires 3D signature skill at victim!
-          // Beat 2 (340ms): Impact hit-shake + elemental explosion + victim KO launch!
-          // Beat 3 (340ms..): Attacker advances into conquered square!
+          // Beat 1: Attacker fires 3D signature skill at victim (Greninja throws giant spinning Water Shuriken for 480ms!)
+          // Beat 2: Impact hit-shake + elemental explosion (+ water splash for Greninja!) + victim KO launch!
+          // Beat 3: AFTER hitting enemy, attacker leaps/dashes into the conquered square!
           isCaptureCombat = true;
           lastCombatMoveKey = moveKey;
+          const impactDelaySec = attackerKey === 'w_n' ? 0.48 : 0.34;
           spawnSignatureSkillAttack(fromW, toW, attackerKey, skillColor);
           activeKnockedPieces.push({
             group: victim.group,
@@ -3186,12 +3384,13 @@
             baseZ: toW.z,
             toR: snap.lastMove.to.r,
             toC: snap.lastMove.to.c,
+            attackerKey,
             skillColor,
             impacted: false,
             vx: (dirX / len) * 4.4,
             vy: 5.5,
             vz: (dirZ / len) * 4.4,
-            age: -0.34, // Holds & trembles until 3D skill strikes at 340ms!
+            age: -impactDelaySec,
             life: 0.58,
           });
         } else {
@@ -3235,18 +3434,21 @@
             const isOppMove = !!(snap.lastMove && snap.lastMove.isOpponent);
             const isReview = !!snap.isReviewing;
             const style = snap.theme === 'pokemon' ? `${piece.color}_${piece.type}` : 'classic';
-            const moveDelayMs = isCaptureCombat ? 340 : 0;
+            // For Greninja capture: wait 540ms so the Water Shuriken clearly HITS & blasts enemy away BEFORE jumping over!
+            const moveDelayMs = isCaptureCombat ? (style === 'w_n' ? 540 : 360) : 0;
 
             let duration = isReview ? 240 : isOppMove ? 660 : 420;
             if (!isReview) {
               if (style === 'b_n') duration = isOppMove ? 920 : 780;       // Mimikyu Shadow Sneak underground dive!
-              else if (style === 'w_n') duration = isOppMove ? 780 : 620;  // Greninja 360° ninja front-flip leap!
+              else if (style === 'w_n') duration = isOppMove ? 820 : 660;  // Greninja 360° ninja front-flip + water splash!
+              else if (style === 'w_b') duration = isOppMove ? 920 : 780;  // Bulbasaur Vine Whip grapple pull!
+              else if (style === 'w_q') duration = isOppMove ? 620 : 480;  // Pikachu Quick Attack electric flash dash!
               else if (style === 'b_q') duration = isOppMove ? 740 : 560;  // Mew psychic twirl!
-              else if (style === 'w_q') duration = isOppMove ? 560 : 380;  // Pikachu quick-attack zip!
             }
 
-            // Spawn Mimikyu's gliding dark purple Shadow Pool if Shadow Sneak!
+            // Spawn Mimikyu's gliding dark purple Shadow Pool OR Bulbasaur's twin 3D Grapple Vines!
             let shadowPool = null;
+            let vineGrapple = null;
             if (style === 'b_n' && !isReview) {
               const poolGroup = new THREE.Group();
               const darkDisc = new THREE.Mesh(
@@ -3265,6 +3467,8 @@
               fxGroup.add(poolGroup);
               shadowPool = poolGroup;
               activeShadowPools.push(poolGroup);
+            } else if (style === 'w_b' && !isReview) {
+              vineGrapple = createVineGrappleGroup(toW);
             }
 
             entry.anim = {
@@ -3274,12 +3478,16 @@
               toZ: toW.z,
               moveYaw,
               style,
-              arcH: style === 'w_n' ? 1.85 : style === 'b_q' ? 0.90 : isOppMove ? 0.72 : 0.56,
+              arcH: style === 'w_n' ? 1.95 : style === 'b_q' ? 0.90 : isOppMove ? 0.72 : 0.56,
               startTime: now + moveDelayMs,
+              windDuration: moveDelayMs || 340,
               duration,
               landed: false,
+              takeoffSplashed: false,
+              flashSpawned: false,
               lastSparkAt: 0,
               shadowPool,
+              vineGrapple,
             };
           }
         }
@@ -3342,6 +3550,8 @@
     }
 
     for (const oldEntry of activePieces.values()) {
+      if (oldEntry.anim && oldEntry.anim.vineGrapple) disposeVineGrapple(oldEntry.anim.vineGrapple);
+      if (oldEntry.anim && oldEntry.anim.shadowPool) fxGroup.remove(oldEntry.anim.shadowPool);
       piecesGroup.remove(oldEntry.group);
     }
     activePieces = nextPieces;
@@ -3703,12 +3913,17 @@
         desiredYaw = a.moveYaw;
 
         if (elapsed < 0) {
-          // Capture Combat Wind-Up Beat: stand ready on FROM square charging & leaning into the skill attack!
-          const windP = 1 + elapsed / 340; // 0 -> 1
-          entry.group.position.set(a.fromX, tileBaseTopY + Math.sin(windP * Math.PI) * 0.14, a.fromZ);
+          // Capture Combat Wind-Up Beat: stand ready on FROM square throwing skill / charging!
+          const windP = Math.max(0, 1 + elapsed / (a.windDuration || 340)); // 0 -> 1
+          entry.group.position.set(a.fromX, tileBaseTopY + Math.sin(windP * Math.PI) * 0.16, a.fromZ);
           if (entry.modelRoot) {
-            entry.modelRoot.scale.set(1 + windP * 0.08, 1 - windP * 0.04, 1 + windP * 0.08);
+            entry.modelRoot.scale.set(1 + windP * 0.09, 1 - windP * 0.05, 1 + windP * 0.09);
+            if (a.style === 'w_n') {
+              // Greninja cool ninja shuriken-throw forward follow-through lean!
+              entry.modelRoot.rotation.x = Math.sin(windP * Math.PI) * 0.28;
+            }
           }
+          if (a.vineGrapple) a.vineGrapple.group.visible = false;
         } else {
           const p = Math.min(1, elapsed / a.duration);
           const ease = 1 - Math.pow(1 - p, 3);
@@ -3758,14 +3973,21 @@
               }
             }
           } else if (a.style === 'w_n') {
-            // 🐸 GRENINJA NINJA SOMERSAULT LEAP: Crouch anticipation -> high 360° mid-air front flip!
+            // 🐸 GRENINJA NINJA WATER-SPLASH SOMERSAULT: Crouch -> takeoff water splash -> high 360° flip w/ water drops -> big splash landing!
             if (p < 0.14) {
               const c = p / 0.14;
               entry.group.position.set(a.fromX, tileBaseTopY, a.fromZ);
-              if (entry.modelRoot) entry.modelRoot.scale.set(1 + c * 0.14, 1 - c * 0.26, 1 + c * 0.14);
+              if (entry.modelRoot) {
+                entry.modelRoot.rotation.x = 0;
+                entry.modelRoot.scale.set(1 + c * 0.15, 1 - c * 0.28, 1 + c * 0.15);
+              }
             } else {
+              if (!a.takeoffSplashed) {
+                a.takeoffSplashed = true;
+                spawnWaterSplash(a.fromX, a.fromZ, false);
+              }
               const fp = (p - 0.14) / 0.86;
-              const fe = 1 - Math.pow(1 - fp, 2.4);
+              const fe = 1 - Math.pow(1 - fp, 2.3);
               const nx = a.fromX + (a.toX - a.fromX) * fe;
               const nz = a.fromZ + (a.toZ - a.fromZ) * fe;
               const ny = tileBaseTopY + Math.sin(fp * Math.PI) * a.arcH;
@@ -3774,18 +3996,52 @@
                 entry.modelRoot.scale.set(1, 1, 1);
                 entry.modelRoot.rotation.x = fp * Math.PI * 2; // Full 360° ninja front flip!
               }
-              if (now - a.lastSparkAt > 65) {
+              if (now - a.lastSparkAt > 48) {
                 a.lastSparkAt = now;
-                spawnTrailSpark(nx, ny + 0.25, nz, 0x38bdf8, 0.08, 0.5);
+                spawnTrailSpark(nx, ny + 0.25, nz, Math.random() < 0.4 ? 0xe0f2fe : 0x38bdf8, 0.09, 0.75);
               }
             }
           } else if (a.style === 'w_q') {
-            // ⚡ PIKACHU QUICK ATTACK ELECTRIC DASH!
-            entry.group.position.set(curX, tileBaseTopY + Math.sin(p * Math.PI) * 0.34, curZ);
-            if (entry.modelRoot) entry.modelRoot.rotation.x = Math.sin(p * Math.PI) * 0.28;
-            if (now - a.lastSparkAt > 50) {
-              a.lastSparkAt = now;
-              spawnTrailSpark(curX, tileBaseTopY + 0.35, curZ, 0xffd166, 0.085, 0.9);
+            // ⚡ PIKACHU QUICK ATTACK (电光一闪): Charge crouch -> blazing lightning streak + afterimages hyper-dash -> skid stop!
+            if (p < 0.22) {
+              const ch = p / 0.22;
+              entry.group.position.set(a.fromX, tileBaseTopY, a.fromZ);
+              if (entry.modelRoot) {
+                entry.modelRoot.scale.set(1 + ch * 0.18, 1 - ch * 0.22, 1 + ch * 0.18);
+                entry.modelRoot.rotation.x = ch * 0.34;
+              }
+              if (now - a.lastSparkAt > 45) {
+                a.lastSparkAt = now;
+                spawnTrailSpark(a.fromX, tileBaseTopY + 0.42, a.fromZ, 0xfff59d, 0.085, 1.3);
+              }
+            } else if (p < 0.74) {
+              if (!a.flashSpawned) {
+                a.flashSpawned = true;
+                spawnQuickAttackFlash({ x: a.fromX, z: a.fromZ }, { x: a.toX, z: a.toZ });
+              }
+              const dp = (p - 0.22) / 0.52;
+              const de = 1 - Math.pow(1 - dp, 3.6); // Ultra-snappy anime Quick Attack burst!
+              const qx = a.fromX + (a.toX - a.fromX) * de;
+              const qz = a.fromZ + (a.toZ - a.fromZ) * de;
+              const qy = tileBaseTopY + Math.sin(dp * Math.PI) * 0.28;
+              entry.group.position.set(qx, qy, qz);
+              if (entry.modelRoot) {
+                const stretch = Math.sin(dp * Math.PI);
+                entry.modelRoot.scale.set(1 - stretch * 0.22, 1 - stretch * 0.16, 1 + stretch * 0.46);
+                entry.modelRoot.rotation.x = 0.38 * stretch;
+              }
+              if (now - a.lastSparkAt > 36) {
+                a.lastSparkAt = now;
+                spawnTrailSpark(qx, qy + 0.38, qz, Math.random() < 0.45 ? 0xffffff : 0xffd166, 0.095, 1.1);
+              }
+            } else {
+              const sp = (p - 0.74) / 0.26;
+              const bounce = Math.sin(sp * Math.PI);
+              entry.group.position.set(a.toX, tileBaseTopY + bounce * 0.10, a.toZ);
+              if (entry.modelRoot) {
+                entry.modelRoot.scale.set(1 + bounce * 0.12, 1 - bounce * 0.12, 1 + bounce * 0.08);
+                entry.modelRoot.rotation.x = -bounce * 0.12;
+              }
             }
           } else if (a.style === 'b_q') {
             // 💖 MEW PSYCHIC FLOATING 360° TWIRL!
@@ -3813,11 +4069,80 @@
               spawnTrailSpark(curX, tileBaseTopY + 0.45, curZ, 0x60a5fa, 0.09, 0.6);
             }
           } else if (a.style === 'w_b') {
-            // 🌿 BULBASAUR BOUNCY DOUBLE-HOP!
-            entry.group.position.set(curX, tileBaseTopY + Math.abs(Math.sin(p * Math.PI * 2)) * 0.48, curZ);
-            if (now - a.lastSparkAt > 75) {
-              a.lastSparkAt = now;
-              spawnTrailSpark(curX, tileBaseTopY + 0.25, curZ, 0x52b788, 0.075, 0.8);
+            // 🌿 BULBASAUR VINE WHIP GRAPPLE PULL (藤鞭甩出抓地 ➔ 帅气拉过去!):
+            const rx = Math.cos(a.moveYaw);
+            const rz = -Math.sin(a.moveYaw);
+            const vg = a.vineGrapple;
+            if (vg) vg.group.visible = true;
+
+            if (p < 0.34) {
+              // Beat 1: Shoot twin glowing green vines straight out from bulb to latch onto destination tile!
+              const sp = p / 0.34;
+              const shootEase = 1 - Math.pow(1 - sp, 2.2);
+              entry.group.position.set(a.fromX, tileBaseTopY, a.fromZ);
+              if (entry.modelRoot) {
+                entry.modelRoot.scale.set(1 + sp * 0.12, 1 - sp * 0.14, 1 + sp * 0.12);
+                entry.modelRoot.rotation.x = sp * 0.20;
+              }
+              if (vg) {
+                const bxL = a.fromX - rx * 0.18, bzL = a.fromZ - rz * 0.18;
+                const bxR = a.fromX + rx * 0.18, bzR = a.fromZ + rz * 0.18;
+                const by = tileBaseTopY + 0.46;
+                const txL = a.toX - rx * 0.16, tzL = a.toZ - rz * 0.16;
+                const txR = a.toX + rx * 0.16, tzR = a.toZ + rz * 0.16;
+                const ty = tileBaseTopY + 0.10;
+                const whipLift = Math.sin(sp * Math.PI) * 0.36;
+                updateSingleVineMesh(
+                  vg.vineL, vg.tipL, bxL, by, bzL,
+                  bxL + (txL - bxL) * shootEase, by + (ty - by) * shootEase + whipLift, bzL + (tzL - bzL) * shootEase
+                );
+                updateSingleVineMesh(
+                  vg.vineR, vg.tipR, bxR, by, bzR,
+                  bxR + (txR - bxR) * shootEase, by + (ty - by) * shootEase + whipLift, bzR + (tzR - bzR) * shootEase
+                );
+              }
+            } else if (p < 0.86) {
+              // Beat 2: Vines LATCH onto destination square and yank Bulbasaur smoothly flying right into the tile!
+              const pullP = (p - 0.34) / 0.52;
+              const pullEase = pullP < 0.5 ? 2 * pullP * pullP : 1 - Math.pow(-2 * pullP + 2, 2) / 2;
+              const bx = a.fromX + (a.toX - a.fromX) * pullEase;
+              const bz = a.fromZ + (a.toZ - a.fromZ) * pullEase;
+              const by = tileBaseTopY + Math.sin(pullP * Math.PI) * 0.62;
+              entry.group.position.set(bx, by, bz);
+              if (entry.modelRoot) {
+                const zip = Math.sin(pullP * Math.PI);
+                entry.modelRoot.scale.set(1 - zip * 0.10, 1 - zip * 0.06, 1 + zip * 0.22);
+                entry.modelRoot.rotation.x = zip * 0.30;
+              }
+              if (vg) {
+                if (!vg.latched) {
+                  vg.latched = true;
+                  vg.anchorRing.visible = true;
+                  spawnLandingDust(a.toX, a.toZ, 0x22c55e);
+                  for (let k = 0; k < 4; k++) {
+                    spawnTrailSpark(a.toX, tileBaseTopY + 0.22, a.toZ, k % 2 === 0 ? 0x4ade80 : 0x16a34a, 0.09, 1.5);
+                  }
+                }
+                vg.anchorRing.rotation.z += dt * 7;
+                vg.anchorRing.scale.setScalar(0.85 + Math.sin(pullP * Math.PI) * 0.35);
+                const sY = by + 0.46;
+                updateSingleVineMesh(vg.vineL, vg.tipL, bx - rx * 0.18, sY, bz - rz * 0.18, a.toX - rx * 0.16, tileBaseTopY + 0.10, a.toZ - rz * 0.16);
+                updateSingleVineMesh(vg.vineR, vg.tipR, bx + rx * 0.18, sY, bz + rz * 0.18, a.toX + rx * 0.16, tileBaseTopY + 0.10, a.toZ + rz * 0.16);
+              }
+              if (now - a.lastSparkAt > 55) {
+                a.lastSparkAt = now;
+                spawnTrailSpark(bx, by + 0.32, bz, 0x4ade80, 0.085, 0.9);
+              }
+            } else {
+              // Beat 3: Clean heroic landing & vine retraction!
+              const lp = (p - 0.86) / 0.14;
+              const bounce = Math.sin(lp * Math.PI);
+              entry.group.position.set(a.toX, tileBaseTopY, a.toZ);
+              if (entry.modelRoot) {
+                entry.modelRoot.scale.set(1 + bounce * 0.14, 1 - bounce * 0.14, 1 + bounce * 0.10);
+                entry.modelRoot.rotation.x = 0;
+              }
+              if (vg) vg.group.visible = false;
             }
           } else if (a.style === 'b_b') {
             // 🛡️ WOBBUFFET COMICAL BOING-BOING SQUASH & STRETCH!
@@ -3838,14 +4163,22 @@
           if (p >= 1) {
             if (!a.landed) {
               a.landed = true;
-              const slam = a.style === 'b_r' ? -1.85 : a.style === 'w_n' || a.style === 'b_n' ? -1.5 : -1.15;
+              const slam = a.style === 'b_r' ? -1.85 : a.style === 'w_n' || a.style === 'b_n' ? -1.6 : -1.15;
               triggerTileImpactBounce(entry.r, entry.c, slam);
-              const dustCol = a.style === 'b_n' ? 0xa855f7 : a.style === 'w_n' ? 0x38bdf8 : entry.color === 'w' ? 0xffe08a : 0xd8b4fe;
-              spawnLandingDust(a.toX, a.toZ, dustCol);
+              if (a.style === 'w_n') {
+                spawnWaterSplash(a.toX, a.toZ, true);
+              } else {
+                const dustCol = a.style === 'b_n' ? 0xa855f7 : a.style === 'w_b' ? 0x22c55e : a.style === 'w_q' ? 0xffd166 : entry.color === 'w' ? 0xffe08a : 0xd8b4fe;
+                spawnLandingDust(a.toX, a.toZ, dustCol);
+              }
             }
             if (a.shadowPool) {
               fxGroup.remove(a.shadowPool);
               a.shadowPool = null;
+            }
+            if (a.vineGrapple) {
+              disposeVineGrapple(a.vineGrapple);
+              a.vineGrapple = null;
             }
             if (entry.modelRoot) {
               entry.modelRoot.visible = true;
@@ -3969,6 +4302,9 @@
         sk.mesh.position.y += Math.sin(p * Math.PI) * (sk.arcH || 0);
         if (sk.spin) sk.mesh.rotation.z += sk.spin * dt;
         if (sk.grow) sk.mesh.scale.setScalar(0.6 + p * 1.15);
+        if (sk.trailColor && Math.random() < 0.65) {
+          spawnTrailSpark(sk.mesh.position.x, sk.mesh.position.y, sk.mesh.position.z, sk.trailColor, 0.085, 0.7);
+        }
       } else if (sk.kind === 'beam') {
         const flick = 0.75 + Math.sin(prog * Math.PI * 10) * 0.25;
         sk.mesh.traverse((o) => {
@@ -4006,6 +4342,9 @@
       if (!k.impacted) {
         k.impacted = true;
         spawnImpactExplosion(k.baseX, k.baseZ, k.skillColor, true);
+        if (k.attackerKey === 'w_n') {
+          spawnWaterSplash(k.baseX, k.baseZ, true);
+        }
         if (k.toR !== undefined && k.toC !== undefined) {
           triggerTileImpactBounce(k.toR, k.toC, -1.95);
         }

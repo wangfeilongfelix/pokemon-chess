@@ -2126,7 +2126,7 @@
       setLiveBattleCoach(`轮到${oppLeader}思考啦...`, '⚔️ 对手思考中');
     }
 
-    const aiDelay = move.captured && move.piece.type === 'q' ? 1550 : move.captured ? 1050 : 720;
+    const aiDelay = move.captured && (move.piece.type === 'q' || move.piece.type === 'n') ? 1550 : move.captured ? 1100 : 760;
     scheduleBattleAIMove(aiDelay, false);
   }
 
