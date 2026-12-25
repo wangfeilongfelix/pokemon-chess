@@ -14,7 +14,7 @@
   'use strict';
 
   const ROLE_SYMBOLS = { k: '♔', q: '♕', r: '♖', b: '♗', n: '♘', p: '♙' };
-  const MODEL_VER = 'v32';
+  const MODEL_VER = 'v33';
 
   // Target 3D sizes (world units, 1 square = 1.0) & per-model orientation/animation tuning
   // Every model is normalized via preRotX/preRotY (YXZ order) so at yaw = 0 it stands upright (+Y) facing straight toward +Z!
@@ -121,6 +121,7 @@
 
   // Caches
   const battlePadMatCache = new Map();
+  const cornerBadgeMatCache = new Map();
   const trainerFaceTexCache = new Map();
   const dangerBadgeTexCache = { tex: null };
   const lockBadgeTexCache = { tex: null };
@@ -467,37 +468,43 @@
     const isWhite = color === 'w';
     const fillGrad = ctx.createLinearGradient(0, 40, 0, 470);
     if (isWhite) {
-      fillGrad.addColorStop(0, 'rgba(255, 253, 240, 0.28)');
-      fillGrad.addColorStop(0.55, 'rgba(255, 232, 145, 0.20)');
-      fillGrad.addColorStop(1, 'rgba(255, 198, 56, 0.15)');
+      fillGrad.addColorStop(0, 'rgba(255, 250, 224, 0.48)');
+      fillGrad.addColorStop(0.55, 'rgba(255, 218, 102, 0.40)');
+      fillGrad.addColorStop(1, 'rgba(245, 166, 18, 0.34)');
     } else {
-      fillGrad.addColorStop(0, 'rgba(196, 140, 255, 0.28)');
-      fillGrad.addColorStop(0.55, 'rgba(139, 72, 230, 0.22)');
-      fillGrad.addColorStop(1, 'rgba(88, 28, 165, 0.18)');
+      fillGrad.addColorStop(0, 'rgba(192, 132, 252, 0.46)');
+      fillGrad.addColorStop(0.55, 'rgba(126, 34, 206, 0.40)');
+      fillGrad.addColorStop(1, 'rgba(76, 29, 149, 0.36)');
     }
 
-    const strokeOuter = isWhite ? 'rgba(245, 166, 18, 0.94)' : 'rgba(168, 85, 247, 0.94)';
-    const strokeInner = isWhite ? 'rgba(255, 255, 255, 0.92)' : 'rgba(245, 224, 255, 0.92)';
-    const glowColor = isWhite ? 'rgba(255, 200, 52, 0.85)' : 'rgba(192, 132, 252, 0.90)';
-    const detailColor = isWhite ? 'rgba(255, 246, 204, 0.85)' : 'rgba(238, 208, 255, 0.85)';
+    const strokeDark = isWhite ? 'rgba(120, 53, 15, 0.86)' : 'rgba(46, 16, 101, 0.90)';
+    const strokeOuter = isWhite ? 'rgba(245, 158, 11, 0.98)' : 'rgba(168, 85, 247, 0.98)';
+    const strokeInner = isWhite ? 'rgba(255, 255, 255, 0.95)' : 'rgba(245, 224, 255, 0.95)';
+    const glowColor = isWhite ? 'rgba(245, 158, 11, 0.85)' : 'rgba(168, 85, 247, 0.90)';
+    const detailColor = isWhite ? 'rgba(146, 64, 14, 0.85)' : 'rgba(243, 232, 255, 0.92)';
 
     const drawCrystalShape = (drawFn) => {
-      // 1. Airy high-transparency glass fill
+      // 1. Crisp translucent tinted crystal fill (clear on BOTH light sandstone & green meadow tiles!)
       ctx.save();
       drawFn();
       ctx.fillStyle = fillGrad;
       ctx.fill();
 
-      // 2. Radiant outer holographic contour
-      ctx.shadowColor = glowColor;
-      ctx.shadowBlur = 16;
-      ctx.lineWidth = 15;
+      // 2. Subtle contrast backing contour so silhouette reads cleanly on bright cream squares
+      ctx.lineWidth = 24;
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
+      ctx.strokeStyle = strokeDark;
+      ctx.stroke();
+
+      // 3. Radiant outer holographic gold / amethyst contour
+      ctx.shadowColor = glowColor;
+      ctx.shadowBlur = 12;
+      ctx.lineWidth = 15;
       ctx.strokeStyle = strokeOuter;
       ctx.stroke();
 
-      // 3. Razor-crisp bright inner specular rim
+      // 4. Razor-crisp bright inner specular rim
       ctx.shadowBlur = 0;
       ctx.lineWidth = 5;
       ctx.strokeStyle = strokeInner;
@@ -575,9 +582,136 @@
       map: tex,
       transparent: true,
       depthWrite: false,
-      opacity: 0.94,
+      opacity: 0.96,
     });
     battlePadMatCache.set(key, mat);
+    return mat;
+  }
+
+  /**
+   * Builds a crisp, unmistakable bottom-right corner Chess Piece Coin Medallion (♔/♕/♖/♗/♘/♙)
+   * using exact vector silhouettes (never breaks across iPad Safari / Windows fonts!) so every
+   * Pokémon's chess role is 100% readable at a single glance even when its body covers the tile center.
+   */
+  function getCornerRoleBadgeMaterial(color, type) {
+    const key = `${color}_${type}`;
+    if (cornerBadgeMatCache.has(key)) return cornerBadgeMatCache.get(key);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 160;
+    canvas.height = 160;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, 160, 160);
+
+    const isWhite = color === 'w';
+
+    // 1. Crisp circular coin badge with soft drop shadow & metallic gold / amethyst rim
+    ctx.save();
+    ctx.shadowColor = 'rgba(25, 15, 45, 0.42)';
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 4;
+    const bgGrad = ctx.createRadialGradient(62, 54, 10, 80, 80, 68);
+    if (isWhite) {
+      bgGrad.addColorStop(0, '#ffffff');
+      bgGrad.addColorStop(0.68, '#fff7d6');
+      bgGrad.addColorStop(1, '#ffd97d');
+    } else {
+      bgGrad.addColorStop(0, '#4c1d95');
+      bgGrad.addColorStop(0.7, '#2e1065');
+      bgGrad.addColorStop(1, '#1a073d');
+    }
+    ctx.fillStyle = bgGrad;
+    ctx.beginPath();
+    ctx.arc(80, 78, 64, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.lineWidth = 9;
+    ctx.strokeStyle = isWhite ? '#d97706' : '#c084fc';
+    ctx.beginPath();
+    ctx.arc(80, 78, 64, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Inner bright specular highlight ring
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = isWhite ? 'rgba(255, 255, 255, 0.92)' : 'rgba(243, 232, 255, 0.55)';
+    ctx.beginPath();
+    ctx.arc(80, 78, 57, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 2. Crisp bold vector chess silhouette inside the coin (scaled cleanly from 512x512!)
+    const iconFill = isWhite ? '#451a03' : '#ffffff';
+    const iconCut = isWhite ? '#fff7d6' : '#2e1065';
+    ctx.save();
+    ctx.translate(80, 78);
+    const s = 0.178;
+    ctx.scale(s, s);
+    ctx.translate(-256, -258);
+
+    ctx.fillStyle = iconFill;
+    drawChessEmblemPath(ctx, type);
+    ctx.fill();
+
+    // Iconic piece details so Bishop, Queen, Knight & Pawn read effortlessly even at tiny size!
+    if (type === 'q') {
+      const pearls = [[64, 140], [154, 92], [256, 66], [358, 92], [448, 140]];
+      for (const [px, py] of pearls) {
+        ctx.beginPath();
+        ctx.arc(px, py, 26, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = iconCut;
+      ctx.lineWidth = 16;
+      ctx.beginPath();
+      ctx.moveTo(126, 378); ctx.lineTo(386, 378);
+      ctx.stroke();
+    } else if (type === 'b') {
+      // Top Bishop miter orb!
+      ctx.beginPath();
+      ctx.arc(256, 56, 34, 0, Math.PI * 2);
+      ctx.fill();
+      // Signature Bishop miter diagonal cut + cross so it is 100% unmistakably a Bishop (象)!
+      ctx.strokeStyle = iconCut;
+      ctx.lineWidth = 24;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(208, 224); ctx.lineTo(304, 224);
+      ctx.moveTo(256, 174); ctx.lineTo(256, 274);
+      ctx.moveTo(278, 138); ctx.lineTo(338, 198);
+      ctx.stroke();
+    } else if (type === 'p') {
+      ctx.beginPath();
+      ctx.arc(256, 122, 78, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (type === 'n') {
+      ctx.fillStyle = iconCut;
+      ctx.beginPath();
+      ctx.arc(198, 162, 20, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (type === 'r') {
+      ctx.strokeStyle = iconCut;
+      ctx.lineWidth = 16;
+      ctx.beginPath();
+      ctx.moveTo(132, 214); ctx.lineTo(380, 214);
+      ctx.stroke();
+    } else if (type === 'k') {
+      ctx.strokeStyle = iconCut;
+      ctx.lineWidth = 16;
+      ctx.beginPath();
+      ctx.moveTo(154, 376); ctx.lineTo(358, 376);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.encoding = THREE.sRGBEncoding;
+
+    const mat = new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      depthTest: true,
+    });
+    cornerBadgeMatCache.set(key, mat);
     return mat;
   }
 
@@ -2029,6 +2163,13 @@
     cShadow.scale.setScalar(0.66);
     rootGroup.add(cShadow);
 
+    // 2b. Crisp bottom-right corner Chess Piece Coin Medallion (always visible next to the Pokémon!)
+    const roleBadge = new THREE.Sprite(getCornerRoleBadgeMaterial(color, type));
+    roleBadge.position.set(0.35, 0.22, 0.36);
+    roleBadge.scale.set(0.34, 0.34, 1);
+    roleBadge.renderOrder = 16;
+    rootGroup.add(roleBadge);
+
     // 3. Full 3D Character Model standing directly ON TOP of the luminous chess emblem!
     // Facing direction adapts cleanly whether player is White (Ash bottom) or Black (Cynthia bottom)!
     const baseYaw = computeBaseYaw(color, c);
@@ -2100,7 +2241,7 @@
     hitMesh.position.y = 0.42;
     rootGroup.add(hitMesh);
 
-    return { group: rootGroup, modelRoot, hitMesh, mixer, rig, questionSprite, animations, floatY, isPlaceholder, baseYaw };
+    return { group: rootGroup, modelRoot, hitMesh, roleBadge, mixer, rig, questionSprite, animations, floatY, isPlaceholder, baseYaw };
   }
 
   function createClassicPieceMesh(color, type) {
@@ -2207,6 +2348,7 @@
       group: built.group,
       modelRoot: built.modelRoot,
       hitMesh: built.hitMesh,
+      roleBadge: built.roleBadge || null,
       mixer: built.mixer,
       rig: built.rig || null,
       questionSprite: built.questionSprite || null,
@@ -3950,6 +4092,7 @@
               const gz = a.fromZ + (a.toZ - a.fromZ) * glide;
               entry.group.position.set(gx, tileBaseTopY - 1.1, gz);
               if (entry.modelRoot) entry.modelRoot.visible = false;
+              if (entry.roleBadge) entry.roleBadge.visible = false;
               if (a.shadowPool) {
                 a.shadowPool.position.set(gx, tileBaseTopY + 0.032, gz);
                 a.shadowPool.scale.setScalar(1.05 + Math.sin(glide * Math.PI * 4) * 0.14);
@@ -3967,6 +4110,7 @@
                 entry.modelRoot.visible = true;
                 entry.modelRoot.scale.set(1.12 - pop * 0.12, 0.2 + pop * 0.8, 1.12 - pop * 0.12);
               }
+              if (entry.roleBadge) entry.roleBadge.visible = true;
               if (a.shadowPool) {
                 a.shadowPool.position.set(a.toX, tileBaseTopY + 0.03, a.toZ);
                 a.shadowPool.scale.setScalar(Math.max(0.01, (1 - rise) * 1.25));
@@ -4186,6 +4330,7 @@
               entry.modelRoot.rotation.z = 0;
               entry.modelRoot.scale.set(1, 1, 1);
             }
+            if (entry.roleBadge) entry.roleBadge.visible = true;
             entry.anim = null;
           }
         }
