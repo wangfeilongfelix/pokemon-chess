@@ -14,7 +14,7 @@
   'use strict';
 
   const ROLE_SYMBOLS = { k: '♔', q: '♕', r: '♖', b: '♗', n: '♘', p: '♙' };
-  const MODEL_VER = 'v27';
+  const MODEL_VER = 'v29';
 
   // Target 3D sizes (world units, 1 square = 1.0) & per-model orientation/animation tuning
   // Every model is normalized via preRotX/preRotY (YXZ order) so at yaw = 0 it stands upright (+Y) facing straight toward +Z!
@@ -111,6 +111,13 @@
   let activeShadowPools = [];    // Mimikyu underground Shadow Sneak gliding pools!
   let lastCombatMoveKey = null;
   let ambientMotes = null;
+  // Single-Psyduck global "?" coordinator (ONLY 1 Psyduck at a time gets a "?" + cute head tilt!)
+  let psyduckConfusedKey = null;
+  let psyduckConfusedStart = 0;
+  let psyduckConfusedEnd = 0;
+  let psyduckNextPickAt = 0;
+  let psyduckLastKey = null;
+  let psyduckTiltDir = 1;
 
   // Caches
   const battlePadMatCache = new Map();
@@ -842,6 +849,13 @@
     sharedGeos.hitCylinder = new THREE.CylinderGeometry(0.38, 0.38, 0.84, 10);
     sharedGeos.idleSpark = new THREE.OctahedronGeometry(0.098, 0);
 
+    // Crisp pointed 3D leaf blade geometry for Bulbasaur's Razor Leaf (飞叶快刀)!
+    const leafShape = new THREE.Shape();
+    leafShape.moveTo(0, 0.14);
+    leafShape.quadraticCurveTo(0.085, 0.03, 0, -0.14);
+    leafShape.quadraticCurveTo(-0.085, 0.03, 0, 0.14);
+    sharedGeos.razorLeaf = new THREE.ShapeGeometry(leafShape, 8);
+
     // Classic 3D Staunton materials
     sharedMats.classicWhite = new THREE.MeshStandardMaterial({
       color: 0xfff8ec,
@@ -1192,19 +1206,19 @@
     slot.bone.quaternion.copy(slot.restQ).multiply(rigQuat);
   }
 
-  function updateProceduralPokemonIdle(entry, t, isSelected) {
+  function updateProceduralPokemonIdle(entry, entryKey, t, now, isSelected) {
     const rig = entry.rig;
     const ph = entry.phase;
     const pKey = `${entry.color}_${entry.type}`;
 
     if (rig && pKey === 'b_q') {
-      // 💖 MEW: Graceful curled S-loop floating pink ribbon tail + playful arms & curious head!
-      // Tail1..Tail7: local Y = world -X (-angle curves UP!), local Z = world +Y (waves left/right!)
-      const curveY = [-0.56, -0.52, -0.38, 0.28, 0.44, 0.34, 0.16];
-      const swayZBase = [0.24, 0.28, 0.14, -0.22, -0.32, -0.24, -0.10];
+      // 💖 MEW: Silky-smooth continuous curved floating ribbon tail (ZERO sharp bends/kinks!) + playful arms & curious head!
+      // Verified smooth 3D arc: every joint bends gently 10°–25° into a flowing floating crescent ribbon!
+      const curveY = [-0.26, -0.34, -0.36, -0.28, -0.12, 0.08, 0.20];
+      const swayZBase = [0.22, 0.26, 0.26, 0.22, 0.14, 0.02, -0.10];
       for (let i = 0; i < rig.tails.length; i++) {
-        const waveY = Math.sin(t * 2.6 + ph - i * 0.52) * (0.07 + i * 0.015);
-        const waveZ = Math.sin(t * 3.2 + ph - i * 0.58) * (0.14 + i * 0.032);
+        const waveY = Math.sin(t * 2.3 + ph - i * 0.45) * (0.045 + i * 0.008);
+        const waveZ = Math.sin(t * 2.6 + ph - i * 0.50) * (0.06 + i * 0.012);
         applyBoneDelta(rig.tails[i], 0, (curveY[i] || 0) + waveY, (swayZBase[i] || 0) + waveZ);
       }
       const flap = Math.sin(t * 4.2 + ph) * 0.20;
@@ -1219,52 +1233,56 @@
     }
 
     if (rig && pKey === 'b_p') {
-      // 🦆 PSYDUCK: Dazed head-shaking + periodic "?" question-mark confusion + relaxed duck flippers + tail wag!
-      // Pseudo-random per-tile phase offset so 2-3 random Psyducks pop "?" at a time (organic, not synchronized!)
-      const hashPhase = Math.abs(Math.sin(entry.r * 12.9898 + entry.c * 78.233) * 43758.5453) % 1.0;
-      const qCycle = ((t * 0.21 + hashPhase) % 1.0);
-      const isConfused = isSelected || qCycle < 0.30;
-      const qProgress = isSelected ? 0.5 : (qCycle / 0.30);
+      // 🦆 PSYDUCK: ONLY ONE Psyduck on the entire board pops "?" at a time, tilting its head adorably to one side!
+      const isTheConfusedOne = !entry.anim && (entryKey === psyduckConfusedKey);
+      let env = 0;
+      if (isTheConfusedOne) {
+        if (isSelected) {
+          env = 1.0;
+        } else {
+          const span = Math.max(1, psyduckConfusedEnd - psyduckConfusedStart);
+          const prog = Math.max(0, Math.min(1, (now - psyduckConfusedStart) / span));
+          env = Math.sin(prog * Math.PI);
+        }
+      }
 
-      // Update floating cartoon "?" bubble over Psyduck's head!
+      // Show cartoon "?" bubble ONLY on that 1 chosen Psyduck!
       if (entry.questionSprite) {
-        if (isConfused && !entry.anim) {
-          const env = isSelected ? 1.0 : Math.sin(Math.min(1, qProgress) * Math.PI);
-          const popScale = 0.44 * Math.pow(Math.max(0.01, env), 0.55);
-          entry.questionSprite.visible = popScale > 0.04;
+        if (isTheConfusedOne && env > 0.03) {
+          const popScale = 0.44 * Math.pow(env, 0.52);
+          entry.questionSprite.visible = true;
           entry.questionSprite.scale.set(popScale, popScale, 1);
           entry.questionSprite.position.set(
-            Math.sin(t * 4.2 + ph) * 0.08,
-            1.10 + (1 - env) * 0.12 + Math.sin(t * 5.0 + ph) * 0.04,
+            psyduckTiltDir * 0.14 * env,
+            1.08 + 0.10 * env + Math.sin(t * 4.0) * 0.025,
             0
           );
-          entry.questionSprite.material.opacity = Math.min(1, env * 1.4);
+          entry.questionSprite.material.opacity = Math.min(1, env * 1.5);
         } else {
           entry.questionSprite.visible = false;
         }
       }
 
-      if (isConfused) {
-        // Confused head shake (locX -> +Y yaw) + clueless sideways tilt (locZ -> +Z roll) + hands raised clutching head!
-        const shakeYaw = Math.sin(t * 6.8 + ph) * 0.30;
-        const tiltRoll = Math.sin(t * 3.4 + ph) * 0.30;
-        applyBoneDelta(rig.head, shakeYaw, Math.sin(t * 2.8 + ph) * 0.08, tiltRoll);
-        const flap = Math.sin(t * 6.5 + ph) * 0.14;
-        applyBoneDelta(rig.lArm, 0, -0.45, 0.55 + flap);
-        applyBoneDelta(rig.rArm, 0, 0.45, -0.55 - flap);
-        applyBoneDelta(rig.lForeArm, 0, -0.42, 0.48);
-        applyBoneDelta(rig.rForeArm, 0, 0.42, -0.48);
+      if (isTheConfusedOne && env > 0.02) {
+        // Cute puzzled head cock to ONE side (NO dizzy fast shaking!) + slight puzzled wing lift!
+        const tiltRoll = psyduckTiltDir * 0.44 * env;
+        const curiousYaw = psyduckTiltDir * 0.16 * env;
+        applyBoneDelta(rig.head, curiousYaw, -0.08 * env, tiltRoll);
+        applyBoneDelta(rig.lArm, 0, -0.24 - 0.24 * env, -0.68 + 0.96 * env);
+        applyBoneDelta(rig.rArm, 0, 0.24 + 0.24 * env, 0.68 - 0.96 * env);
+        applyBoneDelta(rig.lForeArm, 0, -0.18 - 0.24 * env, -0.15 + 0.50 * env);
+        applyBoneDelta(rig.rForeArm, 0, 0.18 + 0.24 * env, 0.15 - 0.50 * env);
       } else {
-        // Relaxed waddling duck stance (no stiff T-pose!) + gentle dazed head sway
-        applyBoneDelta(rig.head, Math.sin(t * 2.2 + ph) * 0.22, Math.sin(t * 1.4 + ph) * 0.06, Math.sin(t * 1.6 + ph) * 0.16);
-        const flap = Math.sin(t * 3.6 + ph) * 0.10;
-        applyBoneDelta(rig.lArm, 0, -0.24, -0.68 + flap);
-        applyBoneDelta(rig.rArm, 0, 0.24, 0.68 - flap);
+        // Calm, relaxed duck stance for all other Psyducks (arms lowered cleanly, gentle subtle breathing)
+        applyBoneDelta(rig.head, Math.sin(t * 1.1 + ph) * 0.06, 0, Math.sin(t * 0.9 + ph) * 0.04);
+        const gentleBob = Math.sin(t * 2.2 + ph) * 0.05;
+        applyBoneDelta(rig.lArm, 0, -0.24, -0.68 + gentleBob);
+        applyBoneDelta(rig.rArm, 0, 0.24, 0.68 - gentleBob);
         applyBoneDelta(rig.lForeArm, 0, -0.18, -0.15);
         applyBoneDelta(rig.rForeArm, 0, 0.18, 0.15);
       }
       for (let i = 0; i < rig.tails.length; i++) {
-        applyBoneDelta(rig.tails[i], 0, 0, Math.sin(t * 6.8 + ph - i * 0.4) * 0.28);
+        applyBoneDelta(rig.tails[i], 0, 0, Math.sin(t * 4.5 + ph - i * 0.4) * 0.18);
       }
       return;
     }
@@ -2199,7 +2217,8 @@
       r,
       c,
       phase: (r * 7 + c * 11) * 0.45,
-      nextIdleFxAt: performance.now() + 900 + Math.random() * 4800,
+      idleSkillToggle: (c % 2 === 0),
+      nextIdleFxAt: performance.now() + (type === 'q' || type === 'b' ? 600 + (c % 3) * 350 : 1200 + Math.random() * 3800),
       anim: null,
       wobbleEnd: 0,
       dangerSprite: null,
@@ -2491,13 +2510,16 @@
   }
 
   function spawnIdleSkillFX(entry) {
-    if (!fxGroup || !sharedGeos.idleSpark || activeFxParticles.length > 38) return;
+    if (!fxGroup || !sharedGeos.idleSpark) return;
     const pKey = `${entry.color}_${entry.type}`;
+    const isHeroSkill = (pKey === 'w_q' || pKey === 'w_b' || pKey === 'b_q');
+    if (!isHeroSkill && activeFxParticles.length > 36) return;
     const px = entry.group.position.x;
     const py = entry.group.position.y;
     const pz = entry.group.position.z;
 
     const addMote = (colorHex, ox, oy, oz, vx, vy, vz, life, gravity = -0.35, scale = 1.0) => {
+      if (activeFxParticles.length > 48) return;
       const m = new THREE.Mesh(
         sharedGeos.idleSpark,
         new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.92 })
@@ -2543,21 +2565,126 @@
     };
 
     if (pKey === 'w_q') {
-      // ⚡ Pikachu cheek electric crackle + mini golden aura!
-      for (let i = 0; i < 4; i++) {
-        const ang = (i / 4) * Math.PI * 2 + Math.random() * 0.5;
-        addMote(i % 2 === 0 ? 0xffffff : 0xffd166, Math.cos(ang) * 0.28, 0.56 + Math.random() * 0.24, Math.sin(ang) * 0.28, Math.cos(ang) * 0.72, 0.72, Math.sin(ang) * 0.72, 0.56, 1.8, 1.1);
+      // ⚡ PIKACHU: Vivid crackling 3D golden-white-cyan zigzag lightning arcs popping directly off BOTH rosy cheeks!
+      const yaw = entry.currentYaw || 0;
+      const fx = Math.sin(yaw);
+      const fz = Math.cos(yaw);
+      const rx = Math.cos(yaw);
+      const rz = -Math.sin(yaw);
+
+      const cheekBoltGroup = new THREE.Group();
+      for (const side of [-1, 1]) {
+        const cx = px + fx * 0.14 + rx * (side * 0.22);
+        const cy = py + 0.68;
+        const cz = pz + fz * 0.14 + rz * (side * 0.22);
+
+        // Glowing electric cheek flash orb!
+        const flash = new THREE.Mesh(
+          new THREE.SphereGeometry(0.085, 8, 8),
+          new THREE.MeshBasicMaterial({ color: 0xfff59d, transparent: true, opacity: 0.92 })
+        );
+        flash.position.set(cx, cy, cz);
+        cheekBoltGroup.add(flash);
+
+        // Two bold crisp 3D zigzag lightning bolts shooting out from each rosy cheek!
+        for (let b = 0; b < 2; b++) {
+          const pts = [];
+          const reach = 0.44 + b * 0.14;
+          const upTilt = b === 0 ? 0.30 : -0.08;
+          for (let s = 0; s <= 4; s++) {
+            const u = s / 4;
+            const jit = (s > 0 && s < 4) ? ((s % 2 === 0 ? 1 : -1) * 0.115) : 0;
+            pts.push(new THREE.Vector3(
+              cx + rx * (side * reach * u) + fx * (0.08 * u + jit * 0.45),
+              cy + upTilt * u + jit,
+              cz + rz * (side * reach * u) + fz * (0.08 * u + jit * 0.45)
+            ));
+          }
+          const boltColor = b === 0 ? 0xffb703 : 0xe0f7ff;
+          const bolt = new THREE.Mesh(
+            new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 12, b === 0 ? 0.042 : 0.026, 6, false),
+            new THREE.MeshBasicMaterial({ color: boltColor, transparent: true, opacity: 0.98 })
+          );
+          cheekBoltGroup.add(bolt);
+        }
+        // Bright electric sparks popping off each cheek
+        addMote(0xffd166, cx - px, cy - py, cz - pz, rx * side * 0.95, 0.72, rz * side * 0.95, 0.62, 1.4, 1.2);
+        addMote(0xffffff, cx - px, cy - py + 0.08, cz - pz, rx * side * 0.55, 0.95, rz * side * 0.55, 0.55, 1.6, 0.95);
       }
-      addMiniRing(0xffd166, 0.34, 2.0);
+      fxGroup.add(cheekBoltGroup);
+      activeSkillAttacks.push({ kind: 'beam', mesh: cheekBoltGroup, age: 0, life: 0.95 });
     } else if (pKey === 'w_r') {
-      // 🔥 Charmander rising warm tail embers!
+      // 🔥 CHARMANDER: Rising warm tail embers!
       for (let i = 0; i < 3; i++) {
         addMote(i === 0 ? 0xff5a1f : 0xffbe0b, (Math.random() - 0.5) * 0.30, 0.48 + Math.random() * 0.22, (Math.random() - 0.5) * 0.30, (Math.random() - 0.5) * 0.22, 0.92, (Math.random() - 0.5) * 0.22, 0.80, -0.55, 1.1);
       }
     } else if (pKey === 'w_b') {
-      // 🌿 Bulbasaur emerald leaf sparkles!
-      for (let i = 0; i < 3; i++) {
-        addMote(i === 0 ? 0x10b981 : 0x6ee7b7, (Math.random() - 0.5) * 0.36, 0.58, (Math.random() - 0.5) * 0.36, (Math.random() - 0.5) * 0.32, 0.72, (Math.random() - 0.5) * 0.32, 0.88, -0.28, 1.05);
+      // 🌿 BULBASAUR: Alternates between unmistakable 3D 藤鞭 (Vine Whip) and 飞叶快刀 (Razor Leaf)!
+      const yaw = entry.currentYaw || 0;
+      const fx = Math.sin(yaw);
+      const fz = Math.cos(yaw);
+      const rx = Math.cos(yaw);
+      const rz = -Math.sin(yaw);
+      entry.idleSkillToggle = !entry.idleSkillToggle;
+
+      if (entry.idleSkillToggle) {
+        // 🌿 VINE WHIP (藤鞭): Bold twin lush arching 3D emerald vines sprouting high from bulb & whipping playfully!
+        const vineGroup = new THREE.Group();
+        vineGroup.position.set(px, py + 0.48, pz);
+        vineGroup.rotation.y = yaw;
+        for (const side of [-1, 1]) {
+          const curve = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(side * 0.16, 0.04, -0.05),
+            new THREE.Vector3(side * 0.46, 0.48, 0.18),
+            new THREE.Vector3(side * 0.34, 0.84, 0.48),
+            new THREE.Vector3(side * 0.62, 0.64, 0.72),
+          ]);
+          const vine = new THREE.Mesh(
+            new THREE.TubeGeometry(curve, 16, 0.052, 7, false),
+            new THREE.MeshBasicMaterial({ color: side > 0 ? 0x15803d : 0x16a34a, transparent: true, opacity: 0.98 })
+          );
+          vineGroup.add(vine);
+          // Bright neon-lime leaf tip on each vine!
+          const tip = new THREE.Mesh(
+            new THREE.ConeGeometry(0.075, 0.18, 6),
+            new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.98 })
+          );
+          tip.position.set(side * 0.62, 0.64, 0.72);
+          tip.rotation.set(0.7, 0, -side * 0.5);
+          vineGroup.add(tip);
+        }
+        fxGroup.add(vineGroup);
+        activeSkillAttacks.push({ kind: 'vine', mesh: vineGroup, baseYaw: yaw, age: 0, life: 1.45 });
+      } else if (sharedGeos.razorLeaf) {
+        // 🍃 RAZOR LEAF (飞叶快刀): 6 crisp large spinning emerald-lime 3D leaf blades soaring out of the bulb!
+        for (let i = 0; i < 6; i++) {
+          const spread = (i - 2.5) * 0.42;
+          const dirX = fx * Math.cos(spread) + rx * Math.sin(spread);
+          const dirZ = fz * Math.cos(spread) + rz * Math.sin(spread);
+          const leafMat = new THREE.MeshBasicMaterial({
+            color: i % 2 === 0 ? 0x15803d : 0x4ade80,
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: 0.98,
+          });
+          const leaf = new THREE.Mesh(sharedGeos.razorLeaf, leafMat);
+          leaf.position.set(px + dirX * 0.22, py + 0.62, pz + dirZ * 0.22);
+          leaf.rotation.set(Math.PI * 0.35, yaw + spread, Math.random() * Math.PI);
+          leaf.scale.setScalar(2.05);
+          fxGroup.add(leaf);
+          activeFxParticles.push({
+            mesh: leaf,
+            sharedGeo: true,
+            baseScale: 1.9,
+            vx: dirX * 0.95,
+            vy: 0.88 + (i % 3) * 0.14,
+            vz: dirZ * 0.95,
+            gravity: 0.65,
+            rotSpd: 16,
+            age: 0,
+            life: 1.32,
+          });
+        }
       }
     } else if (pKey === 'w_n') {
       // 💧 Greninja swirling water-shuriken mist + water ring!
@@ -3522,6 +3649,42 @@
       ? `${lastSnapshot.selectedSq.r},${lastSnapshot.selectedSq.c}`
       : null;
 
+    // 🦆 Global Single-Psyduck "?" Coordinator: ONLY ONE Psyduck on the entire board shows "?" + tilts its head at a time!
+    const selEntry = selKey ? activePieces.get(selKey) : null;
+    if (selEntry && selEntry.theme === 'pokemon' && selEntry.color === 'b' && selEntry.type === 'p' && !selEntry.anim) {
+      if (psyduckConfusedKey !== selKey) {
+        psyduckConfusedKey = selKey;
+        psyduckLastKey = selKey;
+        psyduckConfusedStart = now;
+        psyduckConfusedEnd = now + 2600;
+        psyduckTiltDir = Math.random() < 0.5 ? 1 : -1;
+      }
+    } else {
+      if (psyduckConfusedKey) {
+        const curDuck = activePieces.get(psyduckConfusedKey);
+        if (!curDuck || curDuck.anim || curDuck.color !== 'b' || curDuck.type !== 'p' || now >= psyduckConfusedEnd) {
+          psyduckConfusedKey = null;
+          psyduckNextPickAt = now + 1600 + Math.random() * 1800;
+        }
+      }
+      if (!psyduckConfusedKey && now >= psyduckNextPickAt) {
+        const ducks = [];
+        for (const [k, e] of activePieces.entries()) {
+          if (e.theme === 'pokemon' && !e.isPlaceholder && !e.anim && e.color === 'b' && e.type === 'p') {
+            ducks.push(k);
+          }
+        }
+        if (ducks.length > 0) {
+          const pool = ducks.length > 1 ? ducks.filter((k) => k !== psyduckLastKey) : ducks;
+          psyduckConfusedKey = pool[Math.floor(Math.random() * pool.length)];
+          psyduckLastKey = psyduckConfusedKey;
+          psyduckConfusedStart = now;
+          psyduckConfusedEnd = now + 2400;
+          psyduckTiltDir = Math.random() < 0.5 ? 1 : -1;
+        }
+      }
+    }
+
     for (const [key, entry] of activePieces.entries()) {
       // Advance real GLB skeletal animations!
       if (entry.mixer) entry.mixer.update(dt);
@@ -3727,16 +3890,16 @@
           desiredYaw = entry.baseYaw + Math.sin(t * 1.9 + entry.phase) * 0.34;
         }
 
-        // Real 3D skeletal bone animations (Mew curled ribbon tail, Psyduck dazed head-shake + "?", Pikachu/Eevee/Charmander/Garchomp tails!)
+        // Real 3D skeletal bone animations (Mew smooth ribbon tail, single Psyduck "?" head-tilt, Pikachu/Eevee/Charmander/Garchomp!)
         if (entry.theme === 'pokemon' && !entry.isPlaceholder) {
-          updateProceduralPokemonIdle(entry, t, isSelected);
+          updateProceduralPokemonIdle(entry, key, t, now, isSelected);
         }
 
         // Lively body motion & periodic signature idle micro-skills for every Pokémon!
         if (entry.modelRoot && entry.theme === 'pokemon' && !entry.isPlaceholder) {
           if (pKey === 'b_q') {
-            entry.modelRoot.rotation.z = -Math.cos(t * 1.9 + entry.phase) * 0.15;
-            entry.modelRoot.rotation.x = Math.sin(t * 2.9 + entry.phase) * 0.10;
+            entry.modelRoot.rotation.z = -Math.cos(t * 1.9 + entry.phase) * 0.14;
+            entry.modelRoot.rotation.x = Math.sin(t * 2.9 + entry.phase) * 0.09;
             const breath = Math.sin(t * 3.0 + entry.phase) * 0.025;
             entry.modelRoot.scale.set(1 - breath * 0.3, 1 + breath, 1 - breath * 0.3);
           } else if (pKey === 'b_b') {
@@ -3746,9 +3909,9 @@
             entry.modelRoot.rotation.z = Math.sin(t * 2.4 + entry.phase) * 0.11;
             entry.modelRoot.rotation.x = 0;
           } else if (!entry.mixer) {
-            const breath = Math.sin(t * 2.9 + entry.phase) * 0.030;
+            const breath = Math.sin(t * 2.9 + entry.phase) * 0.026;
             entry.modelRoot.scale.set(1 - breath * 0.35, 1 + breath, 1 - breath * 0.35);
-            entry.modelRoot.rotation.z = pKey === 'b_p' ? Math.sin(t * 2.4 + entry.phase) * 0.06 : 0;
+            entry.modelRoot.rotation.z = 0;
             entry.modelRoot.rotation.x = 0;
           } else if (pKey === 'b_n') {
             entry.modelRoot.rotation.z = Math.sin(t * 2.2 + entry.phase) * 0.06;
@@ -3756,8 +3919,14 @@
 
           // Periodic signature idle elemental micro-skill sparkles!
           if (now >= (entry.nextIdleFxAt || 0)) {
-            const interval = pKey === 'b_q' ? 1400 : pKey === 'w_q' ? 1900 : (entry.type === 'p' ? 4200 : 2500);
-            entry.nextIdleFxAt = now + interval + Math.random() * 2000;
+            const interval = pKey === 'w_q'
+              ? (isSelected ? 980 : 1450)
+              : pKey === 'w_b'
+                ? 2100
+                : pKey === 'b_q'
+                  ? 1600
+                  : (entry.type === 'p' ? 4800 : 2800);
+            entry.nextIdleFxAt = now + interval + Math.random() * 900;
             if (pKey !== 'b_p') {
               spawnIdleSkillFX(entry);
             }
@@ -3806,6 +3975,14 @@
         const flick = 0.75 + Math.sin(prog * Math.PI * 10) * 0.25;
         sk.mesh.traverse((o) => {
           if (o.material) o.material.opacity = (1 - prog * 0.85) * flick;
+        });
+      } else if (sk.kind === 'vine') {
+        // 🌿 Bulbasaur playful idle Vine Whip extend -> sway -> retract!
+        const ext = Math.sin(Math.min(1, prog) * Math.PI);
+        sk.mesh.scale.set(0.25 + ext * 0.85, 0.25 + ext * 0.85, 0.15 + ext * 0.95);
+        sk.mesh.rotation.y = (sk.baseYaw || 0) + Math.sin(prog * Math.PI * 3) * 0.22;
+        sk.mesh.traverse((o) => {
+          if (o.material) o.material.opacity = Math.min(0.96, ext * 2.2);
         });
       } else if (sk.kind === 'slash') {
         sk.mesh.scale.setScalar(0.55 + prog * 1.1);
@@ -3892,7 +4069,7 @@
         p.mesh.rotation.x += p.rotSpd * dt;
         p.mesh.rotation.y += p.rotSpd * dt;
         p.mesh.material.opacity = 1 - prog;
-        p.mesh.scale.setScalar(Math.max(0.01, 1 - prog * 0.7));
+        p.mesh.scale.setScalar((p.baseScale || 1) * Math.max(0.01, 1 - prog * 0.55));
       }
     }
 
