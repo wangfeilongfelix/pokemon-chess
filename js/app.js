@@ -1,0 +1,2045 @@
+/**
+ * app.js — Interactive iPad-First Pokémon Chess Playground Controller
+ * Supports:
+ *  - 3 Progressive Puzzle Worlds (42 puzzles)
+ *  - Multi-Move Checkmate Endgame Trainer (Double Rook, Single Queen, Single Rook)
+ *  - Gentle Practice Battle with Blunder Shield & Danger Radar
+ *  - Daily Quests, Pokéball Check-In Stamps, Streak Calendar & Sticker Rewards
+ */
+(function () {
+  'use strict';
+
+  const E = window.ChessEngine;
+  const P = window.ChessPieces;
+  const A = window.KidAudio;
+  const Z = window.ChessPuzzles;
+  const AI = window.GentleAI;
+
+  const STORAGE_KEY = 'pokechess_progress_v1';
+
+  // Daily Quest Targets (short, fun 5–10 min routine for a 5-year-old!)
+  const DAILY_TARGETS = {
+    puzzles: 2,    // Solve 2 chess-feel puzzles
+    endgame: 1,    // Complete 1 checkmate endgame drill (two rooks / queen / one rook)
+    battleMoves: 5, // Play 5 moves (or win 1 game) in Gentle Battle
+  };
+
+  function getTodayStr(offsetDays = 0) {
+    const d = new Date();
+    d.setDate(d.getDate() + offsetDays);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function formatShortDate(dateStr) {
+    const parts = dateStr.split('-');
+    return `${parseInt(parts[1], 10)}/${parseInt(parts[2], 10)}`;
+  }
+
+  function getWeekdayZh(dateStr) {
+    const parts = dateStr.split('-').map(Number);
+    const d = new Date(parts[0], parts[1] - 1, parts[2]);
+    return ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.getDay()];
+  }
+
+  // ==================== APP STATE ====================
+  const app = {
+    view: 'home', // 'home' | 'puzzle' | 'endgame' | 'battle'
+    theme: 'pokemon',
+    progress: loadProgress(),
+
+    // Puzzle state
+    worldId: null,
+    puzzleIdx: 0,
+    puzzleSolved: false,
+    hintStage: 0,
+
+    // Endgame Drill state
+    endgameDrillId: 'two_rooks',
+    endgameSetupIdx: 0,
+    endgameHistory: [],
+    endgameMovesCount: 0,
+    endgameFenceEnabled: true,
+    endgameGuardEnabled: true,
+    endgameOver: false,
+
+    // Battle state
+    battlePresetId: 'mini',
+    battleHistory: [],
+    shieldEnabled: true,
+    radarEnabled: true,
+    pendingGuardMove: null, // shared confirmation move for battle blunder OR endgame blunder/stalemate
+    aiThinking: false,
+    battleOver: false,
+
+    // Board state
+    state: null,
+    selectedSq: null,
+    legalTargets: [],
+    lastMove: null,
+    enemyPreviewSq: null,
+    enemyPreviewTargets: [],
+    overlayArrows: [],
+    overlayMarks: [],
+    escapeHighlightSqs: [],
+    wrongSq: null,
+    landedSq: null,
+    drag: null,
+    lastCoachVoice: '',
+  };
+
+  function loadProgress() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+      return {
+        solved: raw.solved || {},
+        battleWins: raw.battleWins || 0,
+        endgameClears: raw.endgameClears || { two_rooks: 0, one_queen: 0, one_rook: 0 },
+        bonusStars: raw.bonusStars || 0,
+        checkins: Array.isArray(raw.checkins) ? raw.checkins : [], // ['YYYY-MM-DD', ...]
+        dailyLog: raw.dailyLog || {}, // { 'YYYY-MM-DD': { puzzles, endgame, battleMoves, claimed } }
+        theme: raw.theme || 'pokemon',
+      };
+    } catch (_) {
+      return {
+        solved: {},
+        battleWins: 0,
+        endgameClears: { two_rooks: 0, one_queen: 0, one_rook: 0 },
+        bonusStars: 0,
+        checkins: [],
+        dailyLog: {},
+        theme: 'pokemon',
+      };
+    }
+  }
+
+  function saveProgress() {
+    try {
+      app.progress.theme = app.theme;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(app.progress));
+    } catch (_) {}
+  }
+
+  function getTodayDaily() {
+    const today = getTodayStr();
+    if (!app.progress.dailyLog[today]) {
+      app.progress.dailyLog[today] = { puzzles: 0, endgame: 0, battleMoves: 0, claimed: false };
+    }
+    return app.progress.dailyLog[today];
+  }
+
+  function getStreakDays() {
+    const set = new Set(app.progress.checkins || []);
+    let streak = 0;
+    let offset = set.has(getTodayStr(0)) ? 0 : -1;
+    while (set.has(getTodayStr(offset))) {
+      streak++;
+      offset--;
+    }
+    return streak;
+  }
+
+  function getTotalEndgameClears() {
+    const ec = app.progress.endgameClears || {};
+    return (ec.two_rooks || 0) + (ec.one_queen || 0) + (ec.one_rook || 0);
+  }
+
+  function getTotalStars() {
+    return (
+      Object.keys(app.progress.solved).length +
+      (app.progress.battleWins || 0) * 2 +
+      getTotalEndgameClears() +
+      (app.progress.bonusStars || 0)
+    );
+  }
+
+  function isDailyAllDone() {
+    const d = getTodayDaily();
+    return (
+      d.puzzles >= DAILY_TARGETS.puzzles &&
+      d.endgame >= DAILY_TARGETS.endgame &&
+      d.battleMoves >= DAILY_TARGETS.battleMoves
+    );
+  }
+
+  function recordDailyProgress(type, amount = 1) {
+    const d = getTodayDaily();
+    if (type === 'puzzles') d.puzzles += amount;
+    else if (type === 'endgame') d.endgame += amount;
+    else if (type === 'battleMoves') d.battleMoves += amount;
+    saveProgress();
+  }
+
+  // ==================== DOM REFS ====================
+  const $ = (id) => document.getElementById(id);
+  const el = {
+    btnHome: $('btn-home'),
+    btnCheckinLog: $('btn-checkin-log'),
+    topStreakLabel: $('top-streak-label'),
+    btnTheme: $('btn-theme'),
+    themeIcon: $('theme-icon'),
+    themeLabel: $('theme-label'),
+    btnPokedex: $('btn-pokedex'),
+    btnStickers: $('btn-stickers'),
+    starCount: $('star-count'),
+    btnSound: $('btn-sound'),
+    btnParent: $('btn-parent'),
+
+    viewHome: $('view-home'),
+    viewPlay: $('view-play'),
+    homeMascot: $('home-mascot'),
+    dailyDatePill: $('daily-date-pill'),
+    dailyStreakNum: $('daily-streak-num'),
+    btnOpenCalendar: $('btn-open-calendar'),
+    weekStamps: $('week-stamps'),
+    questList: $('quest-list'),
+    btnClaimDaily: $('btn-claim-daily'),
+    worldGrid: $('world-grid'),
+    homeSquadList: $('home-squad-list'),
+
+    board: $('chessboard'),
+    overlay: $('board-overlay'),
+    skillFxLayer: $('skill-fx-layer'),
+    dragGhost: $('drag-ghost'),
+
+    puzzleNav: $('puzzle-nav'),
+    btnPrevLevel: $('btn-prev-level'),
+    btnNextLevel: $('btn-next-level'),
+    btnOpenLevels: $('btn-open-levels'),
+    levelWorldTag: $('level-world-tag'),
+    levelNumText: $('level-num-text'),
+
+    endgameNav: $('endgame-nav'),
+    endgamePresets: $('endgame-presets'),
+    btnToggleFence: $('btn-toggle-fence'),
+    btnToggleEgGuard: $('btn-toggle-eg-guard'),
+    endgameMoveBadge: $('endgame-move-badge'),
+    endgameClearBadge: $('endgame-clear-badge'),
+
+    battleNav: $('battle-nav'),
+    battlePresets: $('battle-presets'),
+    btnToggleShield: $('btn-toggle-shield'),
+    btnToggleRadar: $('btn-toggle-radar'),
+
+    coachCard: $('coach-card'),
+    coachAvatar: $('coach-avatar'),
+    coachTitle: $('coach-title'),
+    coachText: $('coach-text'),
+
+    blunderCard: $('blunder-guard-card'),
+    blunderMsg: $('blunder-msg'),
+    btnBlunderCancel: $('btn-blunder-cancel'),
+    btnBlunderForce: $('btn-blunder-force'),
+
+    winCard: $('win-card'),
+    winHeadline: $('win-headline'),
+    winSub: $('win-sub'),
+    btnWinNext: $('btn-win-next'),
+    btnWinReplay: $('btn-win-replay'),
+
+    puzzleActions: $('puzzle-actions'),
+    btnHint: $('btn-hint'),
+    btnRetry: $('btn-retry'),
+
+    endgameActions: $('endgame-actions'),
+    btnEgHint: $('btn-eg-hint'),
+    btnEgUndo: $('btn-eg-undo'),
+    btnEgNext: $('btn-eg-next'),
+
+    battleActions: $('battle-actions'),
+    btnUndo: $('btn-undo'),
+    btnBattleReset: $('btn-battle-reset'),
+
+    modalLevels: $('modal-levels'),
+    modalLevelsTitle: $('modal-levels-title'),
+    levelsGrid: $('levels-grid'),
+    modalCalendar: $('modal-calendar'),
+    calSummary: $('cal-summary'),
+    calDaysGrid: $('cal-days-grid'),
+    calEndgameStats: $('cal-endgame-stats'),
+    modalPokedex: $('modal-pokedex'),
+    pokedexGrid: $('pokedex-grid'),
+    modalStickers: $('modal-stickers'),
+    stickersSummary: $('stickers-summary'),
+    stickersGrid: $('stickers-grid'),
+    modalParent: $('modal-parent'),
+    btnResetProgress: $('btn-reset-progress'),
+  };
+
+  // ==================== INITIALIZATION ====================
+  function init() {
+    app.theme = app.progress.theme || 'pokemon';
+
+    const unlockOnce = () => {
+      A.unlock();
+      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('touchstart', unlockOnce);
+    };
+    window.addEventListener('pointerdown', unlockOnce, { passive: true });
+    window.addEventListener('touchstart', unlockOnce, { passive: true });
+
+    bindEvents();
+    updateTopBar();
+    renderHome();
+    showView('home');
+  }
+
+  function bindEvents() {
+    el.btnHome.addEventListener('click', () => {
+      A.playSelect();
+      A.stopSpeech();
+      showView('home');
+      renderHome();
+    });
+
+    el.btnCheckinLog.addEventListener('click', openCalendarModal);
+    el.btnOpenCalendar.addEventListener('click', openCalendarModal);
+    el.btnClaimDaily.addEventListener('click', claimDailyReward);
+
+    el.btnTheme.addEventListener('click', () => {
+      A.playSelect();
+      app.theme = app.theme === 'pokemon' ? 'classic' : 'pokemon';
+      saveProgress();
+      updateTopBar();
+      renderHome();
+      if (app.view !== 'home') renderBoard();
+    });
+
+    el.btnSound.addEventListener('click', () => {
+      A.toggleSound();
+      updateTopBar();
+    });
+
+    el.btnPokedex.addEventListener('click', () => {
+      A.playSelect();
+      renderPokedex();
+      el.modalPokedex.classList.remove('hidden');
+    });
+
+    el.btnStickers.addEventListener('click', () => {
+      A.playSelect();
+      renderStickers();
+      el.modalStickers.classList.remove('hidden');
+    });
+
+    el.btnParent.addEventListener('click', () => {
+      A.playSelect();
+      el.modalParent.classList.remove('hidden');
+    });
+
+    document.querySelectorAll('.modal-close').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        A.playSelect();
+        const target = btn.getAttribute('data-close');
+        $(target).classList.add('hidden');
+      });
+    });
+
+    document.querySelectorAll('.modal').forEach((m) => {
+      m.addEventListener('click', (ev) => {
+        if (ev.target === m) m.classList.add('hidden');
+      });
+    });
+
+    el.btnResetProgress.addEventListener('click', () => {
+      if (window.confirm('确定要清除所有闯关星星、打卡记录和贴纸重新开始吗？')) {
+        app.progress = {
+          solved: {},
+          battleWins: 0,
+          endgameClears: { two_rooks: 0, one_queen: 0, one_rook: 0 },
+          bonusStars: 0,
+          checkins: [],
+          dailyLog: {},
+          theme: app.theme,
+        };
+        saveProgress();
+        updateTopBar();
+        renderHome();
+        el.modalParent.classList.add('hidden');
+      }
+    });
+
+    el.coachCard.addEventListener('click', () => {
+      A.playPokemonVoice('w', 'q');
+    });
+
+    // Puzzle navigation
+    el.btnPrevLevel.addEventListener('click', () => {
+      if (app.puzzleIdx > 0) {
+        A.playSelect();
+        startPuzzle(app.worldId, app.puzzleIdx - 1);
+      }
+    });
+
+    el.btnNextLevel.addEventListener('click', () => {
+      const world = getCurrentWorld();
+      if (world && app.puzzleIdx < world.puzzles.length - 1) {
+        A.playSelect();
+        startPuzzle(app.worldId, app.puzzleIdx + 1);
+      }
+    });
+
+    el.btnOpenLevels.addEventListener('click', () => {
+      A.playSelect();
+      renderLevelPicker();
+      el.modalLevels.classList.remove('hidden');
+    });
+
+    el.btnHint.addEventListener('click', triggerHint);
+    el.btnRetry.addEventListener('click', () => {
+      A.playSelect();
+      startPuzzle(app.worldId, app.puzzleIdx);
+    });
+
+    // Endgame controls
+    el.btnToggleFence.addEventListener('click', () => {
+      A.playSelect();
+      app.endgameFenceEnabled = !app.endgameFenceEnabled;
+      updateEndgameToggles();
+      renderBoard();
+    });
+
+    el.btnToggleEgGuard.addEventListener('click', () => {
+      A.playSelect();
+      app.endgameGuardEnabled = !app.endgameGuardEnabled;
+      updateEndgameToggles();
+    });
+
+    el.btnEgHint.addEventListener('click', triggerEndgameHint);
+    el.btnEgUndo.addEventListener('click', undoEndgameMove);
+    el.btnEgNext.addEventListener('click', () => {
+      A.playSelect();
+      const drill = getCurrentEndgameDrill();
+      const nextSetup = (app.endgameSetupIdx + 1) % drill.fens.length;
+      startEndgameDrill(app.endgameDrillId, nextSetup);
+    });
+
+    // Win card buttons
+    el.btnWinNext.addEventListener('click', () => {
+      A.playSelect();
+      if (app.view === 'puzzle') {
+        const world = getCurrentWorld();
+        if (world && app.puzzleIdx < world.puzzles.length - 1) {
+          startPuzzle(app.worldId, app.puzzleIdx + 1);
+        } else {
+          showView('home');
+          renderHome();
+        }
+      } else if (app.view === 'endgame') {
+        const drill = getCurrentEndgameDrill();
+        startEndgameDrill(app.endgameDrillId, (app.endgameSetupIdx + 1) % drill.fens.length);
+      } else {
+        startBattle(app.battlePresetId);
+      }
+    });
+
+    el.btnWinReplay.addEventListener('click', () => {
+      A.playSelect();
+      if (app.view === 'puzzle') startPuzzle(app.worldId, app.puzzleIdx);
+      else if (app.view === 'endgame') startEndgameDrill(app.endgameDrillId, app.endgameSetupIdx);
+      else startBattle(app.battlePresetId);
+    });
+
+    // Battle controls
+    el.btnToggleShield.addEventListener('click', () => {
+      A.playSelect();
+      app.shieldEnabled = !app.shieldEnabled;
+      updateBattleToggles();
+    });
+
+    el.btnToggleRadar.addEventListener('click', () => {
+      A.playSelect();
+      app.radarEnabled = !app.radarEnabled;
+      updateBattleToggles();
+      renderBoard();
+    });
+
+    el.btnUndo.addEventListener('click', undoBattleMove);
+    el.btnBattleReset.addEventListener('click', () => {
+      A.playSelect();
+      startBattle(app.battlePresetId);
+    });
+
+    // Shared Blunder / Stalemate Guard Confirmation buttons
+    el.btnBlunderCancel.addEventListener('click', () => {
+      A.playSelect();
+      app.pendingGuardMove = null;
+      app.overlayArrows = [];
+      el.blunderCard.classList.add('hidden');
+      setCoach('好决定！我们再找一个更稳妥的好格子吧！', '皮卡丘小教练');
+      renderBoard();
+    });
+
+    el.btnBlunderForce.addEventListener('click', () => {
+      const mv = app.pendingGuardMove;
+      app.pendingGuardMove = null;
+      app.overlayArrows = [];
+      el.blunderCard.classList.add('hidden');
+      if (!mv) return;
+      if (app.view === 'endgame') commitEndgameMove(mv);
+      else if (app.view === 'battle') commitBattleMove(mv);
+    });
+
+    // Unified Pointer Events on Chessboard
+    el.board.addEventListener('pointerdown', onBoardPointerDown);
+    window.addEventListener('pointermove', onWindowPointerMove, { passive: false });
+    window.addEventListener('pointerup', onWindowPointerUp);
+    window.addEventListener('pointercancel', onWindowPointerCancel);
+  }
+
+  function updateTopBar() {
+    el.starCount.textContent = String(getTotalStars());
+    el.topStreakLabel.textContent = `连签 ${getStreakDays()} 天`;
+    el.themeIcon.textContent = app.theme === 'pokemon' ? '⚡' : '♟️';
+    el.themeLabel.textContent = app.theme === 'pokemon' ? '精灵棋子' : '经典棋子';
+    el.btnSound.classList.toggle('muted', !A.isSoundEnabled());
+    el.btnHome.classList.toggle('hidden', app.view === 'home');
+  }
+
+  function showView(name) {
+    app.view = name;
+    el.viewHome.classList.toggle('hidden', name !== 'home');
+    el.viewPlay.classList.toggle('hidden', name === 'home');
+    el.puzzleNav.classList.toggle('hidden', name !== 'puzzle');
+    el.puzzleActions.classList.toggle('hidden', name !== 'puzzle');
+    el.endgameNav.classList.toggle('hidden', name !== 'endgame');
+    el.endgameActions.classList.toggle('hidden', name !== 'endgame');
+    el.battleNav.classList.toggle('hidden', name !== 'battle');
+    el.battleActions.classList.toggle('hidden', name !== 'battle');
+    updateTopBar();
+  }
+
+  // ==================== DAILY CHECK-IN & HOME SCREEN ====================
+  function renderDailyCard() {
+    const today = getTodayStr();
+    const daily = getTodayDaily();
+    const streak = getStreakDays();
+    const checkinSet = new Set(app.progress.checkins || []);
+
+    el.dailyDatePill.textContent = `${formatShortDate(today)} ${getWeekdayZh(today)}`;
+    el.dailyStreakNum.textContent = String(streak);
+
+    // Render last 7 days stamp strip (ending with Today on the right!)
+    el.weekStamps.innerHTML = '';
+    for (let offset = -6; offset <= 0; offset++) {
+      const ds = getTodayStr(offset);
+      const stamped = checkinSet.has(ds);
+      const isToday = offset === 0;
+      const cell = document.createElement('div');
+      cell.className = `day-stamp ${stamped ? 'stamped' : ''} ${isToday ? 'today' : ''}`;
+      cell.innerHTML = `
+        <div class="stamp-ball">${stamped ? '' : isToday ? '⭐' : '·'}</div>
+        <span>${isToday ? '今天' : getWeekdayZh(ds)}</span>
+      `;
+      el.weekStamps.appendChild(cell);
+    }
+
+    // Render 3 Daily Quests
+    const quests = [
+      {
+        title: '🎯 棋感小闯关',
+        desc: '任意完成 2 关（抓落单/护伙伴/一步杀）',
+        cur: Math.min(daily.puzzles, DAILY_TARGETS.puzzles),
+        target: DAILY_TARGETS.puzzles,
+        action: () => {
+          // Jump to first unsolved Mate-in-1 or Capture puzzle
+          const w = Z.WORLDS[2];
+          let idx = w.puzzles.findIndex((p) => !app.progress.solved[p.id]);
+          if (idx === -1) idx = Math.floor(Math.random() * w.puzzles.length);
+          startPuzzle(w.id, idx);
+        },
+      },
+      {
+        title: '🔥 杀王残局特训',
+        desc: '完成 1 次杀王（双车 / 单后 / 单车任选）',
+        cur: Math.min(daily.endgame, DAILY_TARGETS.endgame),
+        target: DAILY_TARGETS.endgame,
+        action: () => startEndgameDrill(app.endgameDrillId, app.endgameSetupIdx),
+      },
+      {
+        title: '⚔️ 温柔对战练手',
+        desc: '在温柔对战走满 5 步或赢 1 盘',
+        cur: Math.min(daily.battleMoves, DAILY_TARGETS.battleMoves),
+        target: DAILY_TARGETS.battleMoves,
+        action: () => startBattle(app.battlePresetId),
+      },
+    ];
+
+    el.questList.innerHTML = '';
+    for (const q of quests) {
+      const done = q.cur >= q.target;
+      const pct = Math.round((q.cur / q.target) * 100);
+      const item = document.createElement('button');
+      item.className = `quest-item ${done ? 'done' : ''}`;
+      item.innerHTML = `
+        <div class="quest-head">
+          <span>${q.title}</span>
+          <span>${done ? '✅' : '➔'}</span>
+        </div>
+        <div class="quest-desc">${q.desc}</div>
+        <div class="quest-bar-row">
+          <div class="progress-bar-track"><div class="progress-bar-fill" style="width:${pct}%"></div></div>
+          <span class="quest-count">${q.cur}/${q.target}</span>
+        </div>
+      `;
+      item.addEventListener('click', () => {
+        A.playSelect();
+        q.action();
+      });
+      el.questList.appendChild(item);
+    }
+
+    // Daily Reward Claim Button State
+    const allDone = isDailyAllDone();
+    el.btnClaimDaily.classList.remove('ready', 'claimed');
+    if (daily.claimed) {
+      el.btnClaimDaily.disabled = true;
+      el.btnClaimDaily.classList.add('claimed');
+      el.btnClaimDaily.textContent = `✅ 今日已打卡盖章！已领取 ⭐⭐⭐ 奖励（已连续打卡 ${streak} 天 🔥）`;
+    } else if (allDone) {
+      el.btnClaimDaily.disabled = false;
+      el.btnClaimDaily.classList.add('ready');
+      el.btnClaimDaily.textContent = '🎁 今日 3 个任务全部完成！点我盖精灵球印章领 ⭐⭐⭐ 大奖！';
+    } else {
+      const remaining = quests.filter((q) => q.cur < q.target).length;
+      el.btnClaimDaily.disabled = true;
+      el.btnClaimDaily.textContent = `还差 ${remaining} 个小任务就能戳精灵球打卡领 ⭐⭐⭐ 大奖！点上面任务立刻去练 👆`;
+    }
+  }
+
+  function claimDailyReward() {
+    const today = getTodayStr();
+    const daily = getTodayDaily();
+    if (daily.claimed || !isDailyAllDone()) return;
+
+    daily.claimed = true;
+    app.progress.bonusStars = (app.progress.bonusStars || 0) + 3;
+    if (!app.progress.checkins.includes(today)) {
+      app.progress.checkins.push(today);
+    }
+    saveProgress();
+    updateTopBar();
+    renderDailyCard();
+
+    A.playWin();
+    setTimeout(() => A.playPokemonVoice('w', 'q'), 700);
+    launchConfetti();
+  }
+
+  function openCalendarModal() {
+    A.playSelect();
+    const streak = getStreakDays();
+    const totalDays = (app.progress.checkins || []).length;
+    const ec = app.progress.endgameClears || {};
+
+    el.calSummary.innerHTML = `
+      <div class="cal-stat-box">
+        <div class="cal-stat-num">🔥 ${streak} 天</div>
+        <div class="cal-stat-label">当前连续打卡</div>
+      </div>
+      <div class="cal-stat-box">
+        <div class="cal-stat-num">🔴 ${totalDays} 天</div>
+        <div class="cal-stat-label">累计打卡天数</div>
+      </div>
+      <div class="cal-stat-box">
+        <div class="cal-stat-num">⭐ ${getTotalStars()}</div>
+        <div class="cal-stat-label">总星星数</div>
+      </div>
+    `;
+
+    const checkinSet = new Set(app.progress.checkins || []);
+    el.calDaysGrid.innerHTML = '';
+    for (let offset = -13; offset <= 0; offset++) {
+      const ds = getTodayStr(offset);
+      const stamped = checkinSet.has(ds);
+      const isToday = offset === 0;
+      const cell = document.createElement('div');
+      cell.className = `day-stamp ${stamped ? 'stamped' : ''} ${isToday ? 'today' : ''}`;
+      cell.innerHTML = `
+        <div class="stamp-ball">${stamped ? '' : isToday ? '⭐' : '·'}</div>
+        <span>${formatShortDate(ds)}</span>
+      `;
+      el.calDaysGrid.appendChild(cell);
+    }
+
+    el.calEndgameStats.innerHTML = `
+      <div class="cal-stat-box">
+        <div class="cal-stat-num">🔥🔥 ${ec.two_rooks || 0} 次</div>
+        <div class="cal-stat-label">双车杀王</div>
+      </div>
+      <div class="cal-stat-box">
+        <div class="cal-stat-num">⚡👑 ${ec.one_queen || 0} 次</div>
+        <div class="cal-stat-label">单后杀王</div>
+      </div>
+      <div class="cal-stat-box">
+        <div class="cal-stat-num">🔥👑 ${ec.one_rook || 0} 次</div>
+        <div class="cal-stat-label">单车杀王</div>
+      </div>
+    `;
+
+    el.modalCalendar.classList.remove('hidden');
+  }
+
+  function renderHome() {
+    el.homeMascot.innerHTML = P.getPieceSVG('w', 'q', 'pokemon');
+    el.coachAvatar.innerHTML = P.getPieceSVG('w', 'q', 'pokemon');
+    updateTopBar();
+    renderDailyCard();
+
+    el.worldGrid.innerHTML = '';
+
+    // Featured Card: Checkmate Endgame Trainer (Double Rook / Single Queen / Single Rook!)
+    const ec = app.progress.endgameClears || {};
+    const egCard = document.createElement('button');
+    egCard.className = 'world-card world-endgame';
+    egCard.innerHTML = `
+      <div class="world-icon-box">🔥</div>
+      <div class="world-info">
+        <div class="world-title">杀王残局特训（每日必练！）</div>
+        <div class="world-sub">双车推土机杀王 · 单后皮卡丘杀王 · 单车对王杀（带封锁线 + 防逼和护盾）</div>
+        <div class="world-progress-row">
+          <span class="world-progress-pill">🔥🔥 双车 ${ec.two_rooks || 0} 次</span>
+          <span class="world-progress-pill">⚡ 单后 ${ec.one_queen || 0} 次</span>
+          <span class="world-progress-pill">🔥 单车 ${ec.one_rook || 0} 次</span>
+        </div>
+      </div>
+    `;
+    egCard.addEventListener('click', () => {
+      A.playSelect();
+      startEndgameDrill(app.endgameDrillId, app.endgameSetupIdx);
+    });
+    el.worldGrid.appendChild(egCard);
+
+    // 3 Puzzle Worlds
+    for (const world of Z.WORLDS) {
+      const solvedCount = world.puzzles.filter((p) => app.progress.solved[p.id]).length;
+      const pct = Math.round((solvedCount / world.puzzles.length) * 100);
+      let nextIdx = world.puzzles.findIndex((p) => !app.progress.solved[p.id]);
+      if (nextIdx === -1) nextIdx = 0;
+
+      const card = document.createElement('button');
+      card.className = `world-card world-${world.id}`;
+      card.innerHTML = `
+        <div class="world-icon-box">${world.icon}</div>
+        <div class="world-info">
+          <div class="world-title">${world.title}</div>
+          <div class="world-sub">${world.subtitle}</div>
+          <div class="world-progress-row">
+            <div class="progress-bar-track"><div class="progress-bar-fill" style="width:${pct}%"></div></div>
+            <span class="world-progress-pill">⭐ ${solvedCount} / ${world.puzzles.length}</span>
+          </div>
+        </div>
+      `;
+      card.addEventListener('click', () => {
+        A.playSelect();
+        startPuzzle(world.id, nextIdx);
+      });
+      el.worldGrid.appendChild(card);
+    }
+
+    // Gentle Battle Card
+    const battleCard = document.createElement('button');
+    battleCard.className = 'world-card world-battle';
+    battleCard.innerHTML = `
+      <div class="world-icon-box">⚔️</div>
+      <div class="world-info">
+        <div class="world-title">小智 vs 竹兰 · 温柔对战</div>
+        <div class="world-sub">和温柔版竹兰冠军实战 · 带防丢子小护盾</div>
+        <div class="world-progress-row">
+          <span class="world-progress-pill">🏆 已胜利 ${app.progress.battleWins} 局 · 随时开战</span>
+        </div>
+      </div>
+    `;
+    battleCard.addEventListener('click', () => {
+      A.playSelect();
+      startBattle(app.battlePresetId);
+    });
+    el.worldGrid.appendChild(battleCard);
+
+    // Home 6 Pokémon Squad interactive strip
+    const types = ['k', 'q', 'r', 'b', 'n', 'p'];
+    el.homeSquadList.innerHTML = '';
+    for (const t of types) {
+      const info = P.POKEMON_INFO.w[t];
+      const item = document.createElement('button');
+      item.className = 'squad-item';
+      item.innerHTML = `
+        <div class="squad-item-svg">${P.getPieceSVG('w', t, app.theme)}</div>
+        <div class="squad-item-name">${info.short}</div>
+        <div class="squad-item-role">${info.role}</div>
+      `;
+      item.addEventListener('click', () => {
+        A.playPokemonVoice('w', t);
+      });
+      el.homeSquadList.appendChild(item);
+    }
+  }
+
+  // ==================== CAPTURE SKILL VISUAL + SOUND FX ====================
+  function triggerCaptureSkillFX(move) {
+    const piece = move.piece;
+    const skill = A.playCaptureSkill(piece.color, piece.type);
+    const pShort = P.getPokemonShort(piece.color, piece.type, app.theme);
+
+    if (!el.skillFxLayer) return skill;
+    el.skillFxLayer.innerHTML = '';
+
+    const leftPct = (move.to.c + 0.5) * 12.5;
+    const topPct = (move.to.r + 0.5) * 12.5;
+    const burst = document.createElement('div');
+    burst.className = 'skill-burst';
+    burst.style.left = `${leftPct}%`;
+    burst.style.top = `${topPct}%`;
+    burst.style.setProperty('--fx-color', skill.color);
+    burst.innerHTML = `<span class="skill-burst-ring"></span><span class="skill-burst-emoji">${skill.emoji}</span>`;
+    el.skillFxLayer.appendChild(burst);
+
+    const banner = document.createElement('div');
+    banner.className = 'skill-banner';
+    banner.style.setProperty('--fx-color', skill.color);
+    banner.textContent = `${skill.emoji} ${pShort}使出了「${skill.name}」！`;
+    el.skillFxLayer.appendChild(banner);
+
+    setTimeout(() => {
+      if (el.skillFxLayer) el.skillFxLayer.innerHTML = '';
+    }, 1500);
+
+    return skill;
+  }
+
+  function setCoach(text, title = '皮卡丘小教练') {
+    el.coachTitle.textContent = title;
+    el.coachText.textContent = text;
+    app.lastCoachVoice = text;
+  }
+
+  // ==================== PUZZLE MODE ====================
+  function getCurrentWorld() {
+    return Z.WORLDS.find((w) => w.id === app.worldId) || null;
+  }
+
+  function getCurrentPuzzle() {
+    const w = getCurrentWorld();
+    return w ? w.puzzles[app.puzzleIdx] : null;
+  }
+
+  function startPuzzle(worldId, idx) {
+    app.worldId = worldId;
+    app.puzzleIdx = idx;
+    app.puzzleSolved = false;
+    app.hintStage = 0;
+    app.selectedSq = null;
+    app.legalTargets = [];
+    app.lastMove = null;
+    app.enemyPreviewSq = null;
+    app.enemyPreviewTargets = [];
+    app.overlayArrows = [];
+    app.overlayMarks = [];
+    app.escapeHighlightSqs = [];
+    app.pendingGuardMove = null;
+    app.aiThinking = false;
+
+    const world = getCurrentWorld();
+    const puzzle = getCurrentPuzzle();
+    app.state = E.parseFEN(puzzle.fen);
+
+    el.winCard.classList.add('hidden');
+    el.blunderCard.classList.add('hidden');
+
+    el.levelWorldTag.textContent = `${world.icon} ${world.title}`;
+    el.levelNumText.textContent = `第 ${idx + 1} / ${world.puzzles.length} 关：${puzzle.title} ▾`;
+    el.btnPrevLevel.disabled = idx === 0;
+    el.btnNextLevel.disabled = idx === world.puzzles.length - 1;
+
+    showView('puzzle');
+    renderBoard();
+    setCoach(puzzle.prompt, `第 ${idx + 1} 关 · ${puzzle.title}`);
+  }
+
+  function triggerHint() {
+    if (app.puzzleSolved) return;
+    const puzzle = getCurrentPuzzle();
+    if (!puzzle) return;
+
+    A.playHint();
+    app.hintStage = Math.min(2, app.hintStage + 1);
+    app.enemyPreviewSq = null;
+    app.enemyPreviewTargets = [];
+
+    const fromRC = E.sqToRC(puzzle.hintPiece);
+    const toRC = E.sqToRC(puzzle.hintTarget);
+    const piece = app.state.board[fromRC.r][fromRC.c];
+    const pName = piece ? P.getPokemonName(piece.color, piece.type, app.theme) : '小伙伴';
+
+    if (app.hintStage === 1) {
+      app.overlayArrows = [];
+      if (app.worldId === 'defend') {
+        const vuln = E.findVulnerablePieces(app.state.board, 'w');
+        if (vuln.length > 0) {
+          const v = vuln[0];
+          app.overlayArrows.push({
+            from: v.attackerMove.from,
+            to: { r: v.r, c: v.c },
+            color: '#ff4d6d',
+            dashed: true,
+          });
+        }
+      }
+      selectSquare(fromRC.r, fromRC.c, false);
+      setCoach(`提示 1：点一点发光的【${pName}】，看看它能走到哪里？`, '💡 小灯泡提示');
+    } else {
+      app.overlayArrows = [{ from: fromRC, to: toRC, color: '#ffb703', dashed: false }];
+      selectSquare(fromRC.r, fromRC.c, false);
+      setCoach(`提示 2：沿着金色大箭头，把【${pName}】走到绿色发光的格子试试看！`, '💡 超级提示');
+    }
+    renderBoard();
+  }
+
+  function handlePuzzleMove(move) {
+    const worldId = app.worldId;
+    const nextState = E.makeMove(app.state, move);
+    const movedName = P.getPokemonShort(move.piece.color, move.piece.type, app.theme);
+
+    app.enemyPreviewSq = null;
+    app.enemyPreviewTargets = [];
+    app.escapeHighlightSqs = [];
+    app.overlayArrows = [];
+    app.overlayMarks = [];
+
+    if (worldId === 'capture') {
+      if (!move.captured) {
+        bounceWrongMove(move, `这步没有抓到竹兰队的精灵哦！再找找看，哪一只精灵落单没人保护？`);
+        return;
+      }
+      const safety = E.analyzeMoveSafety(app.state, move);
+      if (safety.safe) {
+        const capName = P.getPokemonShort('b', move.captured.type, app.theme);
+        completePuzzle(move, nextState, `太棒啦！${movedName}一口气安全收服了落单的${capName}！`);
+      } else {
+        const defPiece = safety.attacker ? safety.attacker.piece : null;
+        const defName = defPiece ? P.getPokemonShort('b', defPiece.type, app.theme) : '对手伙伴';
+        if (safety.attacker) {
+          app.overlayArrows = [{ from: safety.attacker.from, to: move.to, color: '#ff4d6d', dashed: true }];
+        }
+        bounceWrongMove(
+          move,
+          `哎呀！那只精灵有【${defName}】在保护呢，吃掉它你的${movedName}会被反吃哦！换一只真正落单的吧！`
+        );
+      }
+      return;
+    }
+
+    if (worldId === 'defend') {
+      if (E.isCheckmate(nextState)) {
+        completePuzzle(move, nextState, `哇塞！你不仅救了伙伴，还一步将死了对手！太厉害啦！`);
+        return;
+      }
+      const vulnAfter = E.findVulnerablePieces(nextState.board, 'w');
+      if (vulnAfter.length === 0) {
+        const msg = move.captured
+          ? `好机智！你直接把捣蛋的精灵收服了，伙伴们全都安全啦！`
+          : `太棒啦！所有精灵伙伴都躲到安全的地方啦，真有全局感！`;
+        completePuzzle(move, nextState, msg);
+      } else {
+        const danger = vulnAfter[0];
+        const attName = P.getPokemonShort('b', danger.attackerMove.piece.type, app.theme);
+        const vicName = P.getPokemonShort('w', danger.piece.type, app.theme);
+        const movedToSameDanger = danger.r === move.to.r && danger.c === move.to.c;
+        app.overlayArrows = [{ from: danger.attackerMove.from, to: { r: danger.r, c: danger.c }, color: '#ff4d6d', dashed: true }];
+        if (movedToSameDanger) {
+          bounceWrongMove(move, `哎呀！新格子也被【${attName}】瞄准啦，再换一个更安全的小房子吧！`);
+        } else {
+          bounceWrongMove(move, `小心哦！【${attName}】正瞄准你的【${vicName}】呢，快去保护或移走它吧！`);
+        }
+      }
+      return;
+    }
+
+    if (worldId === 'mate1') {
+      if (E.isCheckmate(nextState)) {
+        const info = E.analyzeKingSurroundings(nextState, 'b');
+        if (info) {
+          app.overlayMarks = info.squares
+            .filter((sq) => {
+              const occ = nextState.board[sq.r][sq.c];
+              return !(occ && occ.color === 'w');
+            })
+            .map((sq) => ({ r: sq.r, c: sq.c, type: 'lock' }));
+          app.overlayMarks.push({ r: info.king.r, c: info.king.c, type: 'check' });
+        }
+        const promoText = move.promotion ? '伊布冲到底线召唤出王牌皮卡丘，' : '';
+        completePuzzle(move, nextState, `耶！${promoText}一步将死！竹兰国王周围全被封锁，无路可逃啦！`);
+      } else if (E.isInCheck(nextState.board, 'b')) {
+        const blackReplies = E.generateLegalMoves(nextState, 'b');
+        const kingEscape = blackReplies.find((m) => m.piece.type === 'k');
+        const captureChecker = blackReplies.find((m) => m.to.r === move.to.r && m.to.c === move.to.c);
+
+        if (captureChecker) {
+          const capName = P.getPokemonShort('b', captureChecker.piece.type, app.theme);
+          app.overlayArrows = [{ from: captureChecker.from, to: move.to, color: '#ff4d6d', dashed: true }];
+          bounceWrongMove(
+            move,
+            `差点成功啦！你将军了，不过对手的【${capName}】能把你的${movedName}吃掉哦，找个有伙伴保护的格子吧！`
+          );
+        } else if (kingEscape) {
+          app.escapeHighlightSqs = [kingEscape.to];
+          app.overlayArrows = [{ from: kingEscape.from, to: kingEscape.to, color: '#3b9ae1', dashed: true }];
+          bounceWrongMove(
+            move,
+            `好接近啦！你将军了，但竹兰国王还能逃到亮蓝色的格子哦！想想怎么把路全堵死？`
+          );
+        } else {
+          const blocker = blackReplies[0];
+          if (blocker) app.overlayArrows = [{ from: blocker.from, to: blocker.to, color: '#3b9ae1', dashed: true }];
+          bounceWrongMove(move, `好接近啦！你将军了，但对手还能派精灵挡在中间哦！再试试一步将死！`);
+        }
+      } else {
+        bounceWrongMove(move, `这步还没有“将军”竹兰国王哦！看看哪一步能直接抓到国王，并且让她无路可逃？`);
+      }
+    }
+  }
+
+  function bounceWrongMove(move, message) {
+    A.playGentleBounce();
+    app.selectedSq = null;
+    app.legalTargets = [];
+    app.wrongSq = move.from;
+    setCoach(message, '皮卡丘小教练');
+    renderBoard();
+    setTimeout(() => {
+      app.wrongSq = null;
+      renderBoard();
+    }, 500);
+  }
+
+  function completePuzzle(move, nextState, praiseMsg) {
+    const puzzle = getCurrentPuzzle();
+    const prevStars = getTotalStars();
+    const isFirstClear = !app.progress.solved[puzzle.id];
+    app.progress.solved[puzzle.id] = true;
+    recordDailyProgress('puzzles', 1);
+
+    const newStars = getTotalStars();
+    const unlockedSticker = P.STICKERS.find((s) => s.starsNeeded > prevStars && s.starsNeeded <= newStars);
+
+    app.state = nextState;
+    app.lastMove = { from: move.from, to: move.to };
+    app.landedSq = move.to;
+    app.selectedSq = null;
+    app.legalTargets = [];
+    app.puzzleSolved = true;
+
+    if (move.captured) {
+      triggerCaptureSkillFX(move);
+      const delay = move.piece.color === 'w' && move.piece.type === 'q' ? 1600 : 850;
+      setTimeout(() => A.playWin(), delay);
+    } else {
+      A.playWin();
+    }
+    launchConfetti();
+    updateTopBar();
+    renderBoard();
+
+    const world = getCurrentWorld();
+    const isLast = app.puzzleIdx === world.puzzles.length - 1;
+    const daily = getTodayDaily();
+    const dailyHint = daily.puzzles >= DAILY_TARGETS.puzzles ? ' · 📅 今日棋感任务已完成 ✅' : ` · 今日闯关 ${daily.puzzles}/${DAILY_TARGETS.puzzles}`;
+
+    el.btnWinNext.textContent = isLast ? '回到冒险岛 🏠' : '下一关 ➔';
+    el.winHeadline.textContent = unlockedSticker
+      ? `🎉 解锁新贴纸：${unlockedSticker.name}！`
+      : '🎉 太棒啦！挑战成功！';
+    el.winSub.textContent = (isFirstClear ? '获得 1 颗新星星 ⭐' : '复习得真棒 ⭐') + dailyHint;
+
+    el.winCard.classList.remove('hidden');
+    setCoach(praiseMsg, '🌟 挑战成功');
+  }
+
+  // ==================== ENDGAME CHECKMATE DRILL MODE ====================
+  function getCurrentEndgameDrill() {
+    return AI.ENDGAME_DRILLS.find((d) => d.id === app.endgameDrillId) || AI.ENDGAME_DRILLS[0];
+  }
+
+  function startEndgameDrill(drillId, setupIdx = 0) {
+    app.endgameDrillId = drillId || 'two_rooks';
+    const drill = getCurrentEndgameDrill();
+    app.endgameSetupIdx = setupIdx % drill.fens.length;
+
+    app.state = E.parseFEN(drill.fens[app.endgameSetupIdx]);
+    app.endgameHistory = [E.toFEN(app.state)];
+    app.endgameMovesCount = 0;
+    app.endgameOver = false;
+    app.puzzleSolved = false;
+    app.selectedSq = null;
+    app.legalTargets = [];
+    app.lastMove = null;
+    app.enemyPreviewSq = null;
+    app.enemyPreviewTargets = [];
+    app.overlayArrows = [];
+    app.overlayMarks = [];
+    app.escapeHighlightSqs = [];
+    app.pendingGuardMove = null;
+    app.aiThinking = false;
+
+    el.winCard.classList.add('hidden');
+    el.blunderCard.classList.add('hidden');
+
+    renderEndgamePresets();
+    updateEndgameToggles();
+    updateEndgameStats();
+    showView('endgame');
+    renderBoard();
+    setCoach(drill.tip, `${drill.icon} ${drill.name}（摆法 ${app.endgameSetupIdx + 1}）`);
+  }
+
+  function renderEndgamePresets() {
+    el.endgamePresets.innerHTML = '';
+    for (const drill of AI.ENDGAME_DRILLS) {
+      const btn = document.createElement('button');
+      btn.className = `preset-chip ${drill.id === app.endgameDrillId ? 'active' : ''}`;
+      btn.textContent = `${drill.icon} ${drill.name}`;
+      btn.addEventListener('click', () => {
+        A.playSelect();
+        startEndgameDrill(drill.id, 0);
+      });
+      el.endgamePresets.appendChild(btn);
+    }
+  }
+
+  function updateEndgameToggles() {
+    el.btnToggleFence.classList.toggle('active', app.endgameFenceEnabled);
+    el.btnToggleFence.textContent = app.endgameFenceEnabled ? '🚧 封锁线：开' : '🚧 封锁线：关';
+    el.btnToggleEgGuard.classList.toggle('active', app.endgameGuardEnabled);
+    el.btnToggleEgGuard.textContent = app.endgameGuardEnabled ? '🛡️ 防丢子防逼和：开' : '🛡️ 防丢子防逼和：关';
+  }
+
+  function updateEndgameStats() {
+    const clears = (app.progress.endgameClears && app.progress.endgameClears[app.endgameDrillId]) || 0;
+    el.endgameMoveBadge.textContent = `👣 已走 ${app.endgameMovesCount} 步`;
+    el.endgameClearBadge.textContent = `🏆 本项已完成 ${clears} 次`;
+  }
+
+  function triggerEndgameHint() {
+    if (app.endgameOver || app.aiThinking) return;
+    const suggestion = AI.suggestEndgameMove(E, app.state);
+    if (!suggestion) return;
+
+    A.playHint();
+    const mv = suggestion.move;
+    app.overlayArrows = [{ from: mv.from, to: mv.to, color: '#ffb703', dashed: false }];
+    selectSquare(mv.from.r, mv.from.c, false);
+    setCoach(`💡 ${suggestion.reason}`, '💡 杀王小助手');
+    renderBoard();
+  }
+
+  function handleEndgamePlayerMove(move) {
+    if (app.aiThinking || app.endgameOver) return;
+
+    // Endgame Guard: catch BOTH Stalemate (逼和!) AND hanging a Rook/Queen to the Black King!
+    if (app.endgameGuardEnabled) {
+      const nextPreview = E.makeMove(app.state, move);
+
+      if (E.isStalemate(nextPreview)) {
+        A.playGentleBounce();
+        app.pendingGuardMove = move;
+        app.selectedSq = null;
+        app.legalTargets = [];
+        app.overlayArrows = [{ from: move.from, to: move.to, color: '#ffb703', dashed: true }];
+        const msg = '哎呀！这样走竹兰国王没路走又没被将军，会变成「逼和（平局）」哦！换一步给国王留一格，或者直接将军！';
+        el.blunderMsg.textContent = msg;
+        el.blunderCard.classList.remove('hidden');
+        setCoach(msg, '🛡️ 防逼和小护盾');
+        renderBoard();
+        return;
+      }
+
+      const safety = E.analyzeMoveSafety(app.state, move);
+      if (!safety.safe && safety.netLoss >= 4) {
+        A.playGentleBounce();
+        app.pendingGuardMove = move;
+        app.selectedSq = null;
+        app.legalTargets = [];
+        const movedName = P.getPokemonShort('w', move.piece.type, app.theme);
+        app.overlayArrows = [];
+        if (safety.attacker) {
+          app.overlayArrows.push({ from: safety.attacker.from, to: move.to, color: '#ff4d6d', dashed: true });
+        }
+        app.overlayArrows.push({ from: move.from, to: move.to, color: '#ffb703', dashed: true });
+        const msg = `等一下！竹兰国王会直接把你的【${movedName}】吃掉哦！先离远一点，或者让小智走过来保护它！`;
+        el.blunderMsg.textContent = msg;
+        el.blunderCard.classList.remove('hidden');
+        setCoach(msg, '🛡️ 防丢子小护盾');
+        renderBoard();
+        return;
+      }
+    }
+
+    commitEndgameMove(move);
+  }
+
+  function commitEndgameMove(move) {
+    app.overlayArrows = [];
+    app.overlayMarks = [];
+    app.enemyPreviewSq = null;
+    app.enemyPreviewTargets = [];
+    app.selectedSq = null;
+    app.legalTargets = [];
+
+    app.state = E.makeMove(app.state, move);
+    app.lastMove = { from: move.from, to: move.to };
+    app.landedSq = move.to;
+    app.endgameMovesCount += 1;
+    updateEndgameStats();
+
+    A.playMove();
+    renderBoard();
+
+    // Check Checkmate!
+    if (E.isCheckmate(app.state)) {
+      app.endgameOver = true;
+      const drill = getCurrentEndgameDrill();
+      if (!app.progress.endgameClears) app.progress.endgameClears = { two_rooks: 0, one_queen: 0, one_rook: 0 };
+      app.progress.endgameClears[drill.id] = (app.progress.endgameClears[drill.id] || 0) + 1;
+      recordDailyProgress('endgame', 1);
+      updateTopBar();
+      updateEndgameStats();
+
+      const info = E.analyzeKingSurroundings(app.state, 'b');
+      if (info) {
+        app.overlayMarks = info.squares
+          .filter((sq) => {
+            const occ = app.state.board[sq.r][sq.c];
+            return !(occ && occ.color === 'w');
+          })
+          .map((sq) => ({ r: sq.r, c: sq.c, type: 'lock' }));
+        app.overlayMarks.push({ r: info.king.r, c: info.king.c, type: 'check' });
+      }
+      renderBoard();
+      A.playWin();
+      setTimeout(() => A.playPokemonVoice('w', 'k'), 800);
+      launchConfetti();
+
+      el.winHeadline.textContent = `🎉 ${drill.name}成功！用了 ${app.endgameMovesCount} 步！`;
+      el.winSub.textContent = '获得 1 颗特训星星 ⭐ · 📅 今日杀王特训打卡任务已完成 ✅';
+      el.btnWinNext.textContent = '换个摆法再练一次 🔀';
+      el.winCard.classList.remove('hidden');
+      setCoach(`太厉害啦！你成功用【${drill.name}】把竹兰国王一步步逼到死角将死了！`, '🏆 杀王大师');
+      return;
+    }
+
+    if (E.isStalemate(app.state) || E.isInsufficientMaterial(app.state.board)) {
+      app.endgameOver = true;
+      A.playGentleBounce();
+      el.winHeadline.textContent = '😅 变成平局（逼和）啦！';
+      el.winSub.textContent = '点「悔步」退回上一步，给竹兰国王留一格或直接将军就能赢！';
+      el.btnWinNext.textContent = '换个摆法再试 🔀';
+      el.winCard.classList.remove('hidden');
+      setCoach('哎呀走成逼和啦！别灰心，点一下「悔步」就能马上重走这一步！', '💛 差一点点');
+      return;
+    }
+
+    // Black King responds!
+    app.aiThinking = true;
+    setCoach('竹兰国王正在找逃跑的路...', '👑 对手逃跑中');
+    setTimeout(() => {
+      if (app.view !== 'endgame' || app.endgameOver) return;
+      const kingMove = AI.chooseEndgameKingMove(E, app.state);
+      app.aiThinking = false;
+      if (!kingMove) return;
+
+      app.state = E.makeMove(app.state, kingMove);
+      app.lastMove = { from: kingMove.from, to: kingMove.to };
+      app.landedSq = kingMove.to;
+      app.endgameHistory.push(E.toFEN(app.state));
+
+      if (kingMove.captured) A.playCapture();
+      else A.playMove();
+      renderBoard();
+
+      if (E.isInsufficientMaterial(app.state.board)) {
+        app.endgameOver = true;
+        A.playGentleBounce();
+        el.winHeadline.textContent = '😅 哎呀，棋子被国王吃掉啦！';
+        el.winSub.textContent = '点「悔步」退回上一步，离国王远一点就能稳稳杀王！';
+        el.btnWinNext.textContent = '重新练一次 🔄';
+        el.winCard.classList.remove('hidden');
+        setCoach('棋子被国王吃掉啦！点「悔步」退回去再试试！', '💛 加油哦');
+        return;
+      }
+
+      const bk = E.findKing(app.state.board, 'b');
+      const onEdge = bk && (bk.r === 0 || bk.r === 7 || bk.c === 0 || bk.c === 7);
+      if (onEdge) {
+        setCoach('太棒啦！竹兰国王已经被逼到边线啦！看看怎么把她彻底将死（点💡可以看提示）！', '🔥 快成功啦');
+      } else {
+        setCoach('轮到你啦！继续缩小金色封锁线，把竹兰国王往边上赶！', `${getCurrentEndgameDrill().icon} ${getCurrentEndgameDrill().name}`);
+      }
+    }, 520);
+  }
+
+  function undoEndgameMove() {
+    if (app.aiThinking) return;
+    if (app.endgameHistory.length <= 1) {
+      A.playGentleBounce();
+      return;
+    }
+    A.playSelect();
+    app.endgameHistory.pop();
+    app.state = E.parseFEN(app.endgameHistory[app.endgameHistory.length - 1]);
+    app.endgameOver = false;
+    app.endgameMovesCount = Math.max(0, app.endgameMovesCount - 1);
+    app.pendingGuardMove = null;
+    app.selectedSq = null;
+    app.legalTargets = [];
+    app.lastMove = null;
+    app.overlayArrows = [];
+    app.overlayMarks = [];
+    el.winCard.classList.add('hidden');
+    el.blunderCard.classList.add('hidden');
+    updateEndgameStats();
+    renderBoard();
+    setCoach('已经退回上一步啦，重新想想怎么缩小包围圈！', '↩️ 悔步成功');
+  }
+
+  // ==================== GENTLE BATTLE MODE ====================
+  function startBattle(presetId) {
+    app.battlePresetId = presetId || 'mini';
+    const preset = AI.PRESET_BATTLES.find((b) => b.id === app.battlePresetId) || AI.PRESET_BATTLES[0];
+
+    app.state = E.parseFEN(preset.fen);
+    app.battleHistory = [E.toFEN(app.state)];
+    app.puzzleSolved = false;
+    app.endgameOver = false;
+    app.selectedSq = null;
+    app.legalTargets = [];
+    app.lastMove = null;
+    app.enemyPreviewSq = null;
+    app.enemyPreviewTargets = [];
+    app.overlayArrows = [];
+    app.overlayMarks = [];
+    app.escapeHighlightSqs = [];
+    app.pendingGuardMove = null;
+    app.aiThinking = false;
+    app.battleOver = false;
+
+    el.winCard.classList.add('hidden');
+    el.blunderCard.classList.add('hidden');
+
+    renderBattlePresets();
+    updateBattleToggles();
+    showView('battle');
+    renderBoard();
+
+    setCoach(
+      `欢迎来到【${preset.name}】！你是白方精灵小队，先走第一步吧！如果有精灵快被白吃，护盾会温柔提醒你哦！`,
+      '⚔️ 温柔精灵对战'
+    );
+  }
+
+  function renderBattlePresets() {
+    el.battlePresets.innerHTML = '';
+    for (const preset of AI.PRESET_BATTLES) {
+      const btn = document.createElement('button');
+      btn.className = `preset-chip ${preset.id === app.battlePresetId ? 'active' : ''}`;
+      btn.textContent = preset.name;
+      btn.addEventListener('click', () => {
+        A.playSelect();
+        startBattle(preset.id);
+      });
+      el.battlePresets.appendChild(btn);
+    }
+  }
+
+  function updateBattleToggles() {
+    el.btnToggleShield.classList.toggle('active', app.shieldEnabled);
+    el.btnToggleShield.textContent = app.shieldEnabled ? '🛡️ 防丢子提醒：开' : '🛡️ 防丢子提醒：关';
+    el.btnToggleRadar.classList.toggle('active', app.radarEnabled);
+    el.btnToggleRadar.textContent = app.radarEnabled ? '📡 危险雷达：开' : '📡 危险雷达：关';
+  }
+
+  function handleBattlePlayerMove(move) {
+    if (app.aiThinking || app.battleOver) return;
+
+    if (app.shieldEnabled) {
+      const safety = E.analyzeMoveSafety(app.state, move);
+      if (!safety.safe && safety.netLoss >= 2) {
+        A.playGentleBounce();
+        app.pendingGuardMove = move;
+        app.selectedSq = null;
+        app.legalTargets = [];
+        const movedName = P.getPokemonShort('w', move.piece.type, app.theme);
+        const attName = safety.attacker
+          ? P.getPokemonShort('b', safety.attacker.piece.type, app.theme)
+          : '对手精灵';
+
+        app.overlayArrows = [];
+        if (safety.attacker) {
+          app.overlayArrows.push({ from: safety.attacker.from, to: move.to, color: '#ff4d6d', dashed: true });
+        }
+        app.overlayArrows.push({ from: move.from, to: move.to, color: '#ffb703', dashed: true });
+
+        const warnText = `等一下！如果把【${movedName}】走过去，对方的【${attName}】会把你白白吃掉哦！要换一步吗？`;
+        el.blunderMsg.textContent = warnText;
+        el.blunderCard.classList.remove('hidden');
+        setCoach(warnText, '🛡️ 防丢子小护盾');
+        renderBoard();
+        return;
+      }
+    }
+
+    commitBattleMove(move);
+  }
+
+  function commitBattleMove(move) {
+    app.overlayArrows = [];
+    app.overlayMarks = [];
+    app.enemyPreviewSq = null;
+    app.enemyPreviewTargets = [];
+    app.selectedSq = null;
+    app.legalTargets = [];
+
+    app.state = E.makeMove(app.state, move);
+    app.lastMove = { from: move.from, to: move.to };
+    app.landedSq = move.to;
+    recordDailyProgress('battleMoves', 1);
+
+    if (move.captured) triggerCaptureSkillFX(move);
+    else A.playMove();
+
+    renderBoard();
+
+    if (E.isCheckmate(app.state)) {
+      app.battleOver = true;
+      app.progress.battleWins += 1;
+      recordDailyProgress('battleMoves', DAILY_TARGETS.battleMoves);
+      updateTopBar();
+      const info = E.analyzeKingSurroundings(app.state, 'b');
+      if (info) {
+        app.overlayMarks = info.squares
+          .filter((sq) => {
+            const occ = app.state.board[sq.r][sq.c];
+            return !(occ && occ.color === 'w');
+          })
+          .map((sq) => ({ r: sq.r, c: sq.c, type: 'lock' }));
+        app.overlayMarks.push({ r: info.king.r, c: info.king.c, type: 'check' });
+      }
+      renderBoard();
+      if (move.captured) setTimeout(() => A.playWin(), 1100);
+      else A.playWin();
+      launchConfetti();
+      el.winHeadline.textContent = '🏆 耶！你赢了这盘棋！';
+      el.winSub.textContent = '获得 2 颗冠军星星 ⭐⭐ · 📅 今日对战任务已完成 ✅';
+      el.btnWinNext.textContent = '再战一局 ⚔️';
+      el.winCard.classList.remove('hidden');
+      setCoach('太厉害啦！你把竹兰冠军将死了！恭喜小智战队赢得这盘宝可梦对战！', '🏆 冠军诞生');
+      return;
+    }
+
+    if (E.isStalemate(app.state) || E.isInsufficientMaterial(app.state.board)) {
+      app.battleOver = true;
+      el.winHeadline.textContent = '🤝 握手言和！平局啦！';
+      el.winSub.textContent = '下得真稳，我们再来一局吧！';
+      el.btnWinNext.textContent = '再战一局 ⚔️';
+      el.winCard.classList.remove('hidden');
+      setCoach('这盘棋打成平手啦！下得很认真哦！', '🤝 平局');
+      return;
+    }
+
+    if (move.promotion) {
+      setCoach('哇！伊布冲到底线，召唤出超强王牌皮卡丘王后啦！', '✨ 超级升变');
+    } else {
+      setCoach('轮到竹兰冠军思考啦...', '⚔️ 对手思考中');
+    }
+
+    const aiDelay = move.captured && move.piece.type === 'q' ? 1500 : move.captured ? 950 : 620;
+    app.aiThinking = true;
+    setTimeout(() => {
+      if (app.view !== 'battle' || app.battleOver) return;
+      const aiMove = AI.chooseGentleMove(E, app.state, 'gentle');
+      app.aiThinking = false;
+      if (!aiMove) return;
+
+      app.state = E.makeMove(app.state, aiMove);
+      app.lastMove = { from: aiMove.from, to: aiMove.to };
+      app.landedSq = aiMove.to;
+      app.battleHistory.push(E.toFEN(app.state));
+
+      if (aiMove.captured) triggerCaptureSkillFX(aiMove);
+      else A.playMove();
+      renderBoard();
+
+      if (E.isCheckmate(app.state)) {
+        app.battleOver = true;
+        A.playGentleBounce();
+        el.winHeadline.textContent = '💛 哎呀，这局对手将死啦！';
+        el.winSub.textContent = '没关系，点「悔一步」或者再来一局赢回来！';
+        el.btnWinNext.textContent = '再来一局 ⚔️';
+        el.winCard.classList.remove('hidden');
+        setCoach('哎呀，训练家小智被困住啦！没关系，我们可以悔一步试试别的走法，或者再来一局！', '💛 加油哦');
+        return;
+      }
+
+      if (E.isStalemate(app.state) || E.isInsufficientMaterial(app.state.board)) {
+        app.battleOver = true;
+        el.winHeadline.textContent = '🤝 平局啦！';
+        el.winSub.textContent = '再来一局挑战吧！';
+        el.btnWinNext.textContent = '再战一局 ⚔️';
+        el.winCard.classList.remove('hidden');
+        setCoach('这盘棋和棋啦，下得真棒！', '🤝 平局');
+        return;
+      }
+
+      if (E.isInCheck(app.state.board, 'w')) {
+        setCoach('小心哦！训练家小智被将军啦！快逃跑、挡住或者吃掉对方！', '⚠️ 将军警报');
+      } else {
+        const vuln = E.findVulnerablePieces(app.state.board, 'w');
+        if (app.radarEnabled && vuln.length > 0 && vuln[0].lossEstimate >= 3) {
+          const vicName = P.getPokemonShort('w', vuln[0].piece.type, app.theme);
+          setCoach(`轮到你啦！雷达发现你的【${vicName}】亮红灯有危险哦，先看一看再走！`, '📡 危险雷达');
+        } else {
+          const freeBlack = E.findVulnerablePieces(app.state.board, 'b');
+          if (freeBlack.length > 0 && freeBlack[0].lossEstimate >= 3) {
+            setCoach('轮到你啦！仔细扫视一下棋盘，好像有对手的精灵落单了哦！', '皮卡丘小教练');
+          } else {
+            setCoach('轮到你走棋啦！想想哪只精灵伙伴想出动？', '皮卡丘小教练');
+          }
+        }
+      }
+    }, aiDelay);
+  }
+
+  function undoBattleMove() {
+    if (app.aiThinking) return;
+    if (app.battleHistory.length <= 1) {
+      A.playGentleBounce();
+      setCoach('已经是开局第一步啦！', '皮卡丘小教练');
+      return;
+    }
+    A.playSelect();
+    app.battleHistory.pop();
+    const prevFen = app.battleHistory[app.battleHistory.length - 1];
+    app.state = E.parseFEN(prevFen);
+    app.battleOver = false;
+    app.pendingGuardMove = null;
+    app.selectedSq = null;
+    app.legalTargets = [];
+    app.lastMove = null;
+    app.overlayArrows = [];
+    app.overlayMarks = [];
+    el.winCard.classList.add('hidden');
+    el.blunderCard.classList.add('hidden');
+    renderBoard();
+    setCoach('好啦，已经帮你退回上一步，重新想想怎么走最棒！', '↩️ 悔棋成功');
+  }
+
+  // ==================== BOARD INTERACTION (TAP + iPad DRAG) ====================
+  function getSquareFromPoint(clientX, clientY) {
+    const rect = el.board.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+    if (x < 0 || y < 0 || x >= rect.width || y >= rect.height) return null;
+    const c = Math.floor((x / rect.width) * 8);
+    const r = Math.floor((y / rect.height) * 8);
+    if (r < 0 || r > 7 || c < 0 || c > 7) return null;
+    return { r, c };
+  }
+
+  function selectSquare(r, c, playAudio = true) {
+    const piece = app.state.board[r][c];
+    if (!piece || piece.color !== 'w') return false;
+    app.selectedSq = { r, c };
+    app.enemyPreviewSq = null;
+    app.enemyPreviewTargets = [];
+    const rawMoves = E.getLegalMovesFrom(app.state, r, c);
+    app.legalTargets = rawMoves.filter((m) => !m.promotion || m.promotion === 'q');
+    if (playAudio) {
+      if (app.theme === 'pokemon') A.playPokemonVoice(piece.color, piece.type);
+      else A.playSelect();
+    }
+    return true;
+  }
+
+  function previewEnemyPiece(r, c) {
+    const piece = app.state.board[r][c];
+    if (!piece || piece.color !== 'b') return;
+    app.selectedSq = null;
+    app.legalTargets = [];
+
+    if (app.enemyPreviewSq && app.enemyPreviewSq.r === r && app.enemyPreviewSq.c === c) {
+      app.enemyPreviewSq = null;
+      app.enemyPreviewTargets = [];
+      renderBoard();
+      return;
+    }
+
+    app.enemyPreviewSq = { r, c };
+    const tempBlackState = { ...app.state, turn: 'b' };
+    const enemyMoves = E.getLegalMovesFrom(tempBlackState, r, c);
+    const seen = new Set();
+    app.enemyPreviewTargets = [];
+    for (const mv of enemyMoves) {
+      const k = `${mv.to.r},${mv.to.c}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        app.enemyPreviewTargets.push(mv.to);
+      }
+    }
+
+    const name = P.getPokemonName('b', piece.type, app.theme);
+    const info = P.POKEMON_INFO.b[piece.type];
+    setCoach(`紫色亮起来的格子是【${name}】能走到的地方喔！${info.moveTip}`, '👀 精灵透视眼');
+    if (app.theme === 'pokemon') A.playPokemonVoice('b', piece.type);
+    else A.playSelect();
+    renderBoard();
+  }
+
+  function findTargetMove(r, c) {
+    return app.legalTargets.find((m) => m.to.r === r && m.to.c === c) || null;
+  }
+
+  function executePlayerMove(move) {
+    if (app.view === 'puzzle') handlePuzzleMove(move);
+    else if (app.view === 'endgame') handleEndgamePlayerMove(move);
+    else if (app.view === 'battle') handleBattlePlayerMove(move);
+  }
+
+  function onBoardPointerDown(ev) {
+    if (!app.state || app.aiThinking || app.pendingGuardMove) return;
+    if (app.view === 'puzzle' && app.puzzleSolved) return;
+    if (app.view === 'endgame' && app.endgameOver) return;
+    if (app.view === 'battle' && app.battleOver) return;
+    if (app.state.turn !== 'w') return;
+
+    const sq = getSquareFromPoint(ev.clientX, ev.clientY);
+    if (!sq) return;
+
+    const clickedPiece = app.state.board[sq.r][sq.c];
+
+    if (app.selectedSq) {
+      const mv = findTargetMove(sq.r, sq.c);
+      if (mv) {
+        ev.preventDefault();
+        executePlayerMove(mv);
+        return;
+      }
+    }
+
+    if (clickedPiece && clickedPiece.color === 'w') {
+      ev.preventDefault();
+      const wasAlreadySelected = app.selectedSq && app.selectedSq.r === sq.r && app.selectedSq.c === sq.c;
+      selectSquare(sq.r, sq.c, !wasAlreadySelected);
+      app.drag = {
+        pointerId: ev.pointerId,
+        from: sq,
+        piece: clickedPiece,
+        startX: ev.clientX,
+        startY: ev.clientY,
+        active: false,
+        wasAlreadySelected,
+      };
+      renderBoard();
+      return;
+    }
+
+    if (clickedPiece && clickedPiece.color === 'b') {
+      ev.preventDefault();
+      previewEnemyPiece(sq.r, sq.c);
+      return;
+    }
+
+    app.selectedSq = null;
+    app.legalTargets = [];
+    app.enemyPreviewSq = null;
+    app.enemyPreviewTargets = [];
+    renderBoard();
+  }
+
+  function onWindowPointerMove(ev) {
+    if (!app.drag || ev.pointerId !== app.drag.pointerId) return;
+    const dx = ev.clientX - app.drag.startX;
+    const dy = ev.clientY - app.drag.startY;
+
+    if (!app.drag.active && Math.hypot(dx, dy) > 10) {
+      app.drag.active = true;
+      el.dragGhost.innerHTML = P.getPieceSVG(app.drag.piece.color, app.drag.piece.type, app.theme);
+      el.dragGhost.classList.remove('hidden');
+      renderBoard();
+    }
+
+    if (app.drag.active) {
+      ev.preventDefault();
+      el.dragGhost.style.left = `${ev.clientX}px`;
+      el.dragGhost.style.top = `${ev.clientY}px`;
+    }
+  }
+
+  function onWindowPointerUp(ev) {
+    if (!app.drag || ev.pointerId !== app.drag.pointerId) return;
+    const drag = app.drag;
+    app.drag = null;
+    el.dragGhost.classList.add('hidden');
+
+    if (drag.active) {
+      const dropSq = getSquareFromPoint(ev.clientX, ev.clientY);
+      if (dropSq && (dropSq.r !== drag.from.r || dropSq.c !== drag.from.c)) {
+        const mv = findTargetMove(dropSq.r, dropSq.c);
+        if (mv) {
+          executePlayerMove(mv);
+          return;
+        }
+      }
+      renderBoard();
+    } else if (drag.wasAlreadySelected) {
+      app.selectedSq = null;
+      app.legalTargets = [];
+      renderBoard();
+    }
+  }
+
+  function onWindowPointerCancel() {
+    if (!app.drag) return;
+    app.drag = null;
+    el.dragGhost.classList.add('hidden');
+    renderBoard();
+  }
+
+  // ==================== BOARD RENDERING ====================
+  function renderBoard() {
+    if (!app.state) return;
+
+    const legalEmptySet = new Set();
+    const legalCapSet = new Set();
+    for (const mv of app.legalTargets) {
+      const k = `${mv.to.r},${mv.to.c}`;
+      if (mv.captured) legalCapSet.add(k);
+      else legalEmptySet.add(k);
+    }
+
+    const enemyRangeSet = new Set(app.enemyPreviewTargets.map((t) => `${t.r},${t.c}`));
+    const escapeSet = new Set(app.escapeHighlightSqs.map((t) => `${t.r},${t.c}`));
+
+    // Visual Cut-Off Fence in Endgame Mode (shows every square controlled by White's Rooks/Queen!)
+    const fenceSet = new Set();
+    if (app.view === 'endgame' && app.endgameFenceEnabled && !app.endgameOver) {
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const att = E.getAttackers(app.state.board, r, c, 'w');
+          if (att.some((a) => a.piece.type === 'r' || a.piece.type === 'q')) {
+            fenceSet.add(`${r},${c}`);
+          }
+        }
+      }
+    }
+
+    const dangerSet = new Set();
+    if (
+      ((app.view === 'battle' && app.radarEnabled && !app.battleOver) ||
+        (app.view === 'endgame' && app.endgameGuardEnabled && !app.endgameOver)) &&
+      app.state.turn === 'w'
+    ) {
+      const vuln = E.findVulnerablePieces(app.state.board, 'w');
+      for (const v of vuln) {
+        if (v.lossEstimate >= 2) dangerSet.add(`${v.r},${v.c}`);
+      }
+      if (E.isInCheck(app.state.board, 'w')) {
+        const k = E.findKing(app.state.board, 'w');
+        if (k) dangerSet.add(`${k.r},${k.c}`);
+      }
+    }
+
+    let hintFromKey = null;
+    let hintToKey = null;
+    if (app.view === 'puzzle' && !app.puzzleSolved && app.hintStage > 0) {
+      const puzzle = getCurrentPuzzle();
+      if (puzzle) {
+        const f = E.sqToRC(puzzle.hintPiece);
+        const t = E.sqToRC(puzzle.hintTarget);
+        hintFromKey = `${f.r},${f.c}`;
+        if (app.hintStage >= 2) hintToKey = `${t.r},${t.c}`;
+      }
+    }
+
+    const files = 'abcdefgh';
+    el.board.innerHTML = '';
+
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const key = `${r},${c}`;
+        const sqDiv = document.createElement('div');
+        const isLight = (r + c) % 2 === 0;
+        let cls = `square ${isLight ? 'light' : 'dark'}`;
+
+        if (fenceSet.has(key)) cls += ' fence-glow';
+        if (
+          app.lastMove &&
+          ((app.lastMove.from.r === r && app.lastMove.from.c === c) ||
+            (app.lastMove.to.r === r && app.lastMove.to.c === c))
+        ) {
+          cls += ' last-move';
+        }
+        if (app.selectedSq && app.selectedSq.r === r && app.selectedSq.c === c) cls += ' selected';
+        if (hintFromKey === key) cls += ' hint-from';
+        if (hintToKey === key) cls += ' hint-to';
+        if (enemyRangeSet.has(key)) cls += ' enemy-range';
+        if (escapeSet.has(key)) cls += ' escape-highlight';
+        if (dangerSet.has(key)) cls += ' danger-pulse';
+        if (legalEmptySet.has(key)) cls += ' legal-empty';
+        if (legalCapSet.has(key)) cls += ' legal-capture';
+
+        sqDiv.className = cls;
+
+        if (c === 0) {
+          const rankSpan = document.createElement('span');
+          rankSpan.className = 'coord-rank';
+          rankSpan.textContent = String(8 - r);
+          sqDiv.appendChild(rankSpan);
+        }
+        if (r === 7) {
+          const fileSpan = document.createElement('span');
+          fileSpan.className = 'coord-file';
+          fileSpan.textContent = files[c];
+          sqDiv.appendChild(fileSpan);
+        }
+
+        const piece = app.state.board[r][c];
+        if (piece) {
+          const wrap = document.createElement('div');
+          wrap.className = 'piece-wrap';
+          if (app.drag && app.drag.active && app.drag.from.r === r && app.drag.from.c === c) {
+            wrap.classList.add('dragging-origin');
+          }
+          if (app.wrongSq && app.wrongSq.r === r && app.wrongSq.c === c) {
+            wrap.classList.add('bounce-wrong');
+          }
+          if (app.landedSq && app.landedSq.r === r && app.landedSq.c === c) {
+            wrap.classList.add('pop-land');
+          }
+          wrap.innerHTML = P.getPieceSVG(piece.color, piece.type, app.theme);
+          sqDiv.appendChild(wrap);
+
+          if (dangerSet.has(key)) {
+            const badge = document.createElement('div');
+            badge.className = 'danger-badge';
+            badge.textContent = '!';
+            sqDiv.appendChild(badge);
+          }
+        }
+
+        el.board.appendChild(sqDiv);
+      }
+    }
+
+    app.landedSq = null;
+    renderOverlaySVG();
+  }
+
+  function renderOverlaySVG() {
+    const parts = [];
+    parts.push(`
+      <defs>
+        <marker id="arrow-gold" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#ffb703" />
+        </marker>
+        <marker id="arrow-red" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#ff4d6d" />
+        </marker>
+        <marker id="arrow-blue" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#3b9ae1" />
+        </marker>
+      </defs>
+    `);
+
+    for (const ar of app.overlayArrows) {
+      const x1 = ar.from.c * 100 + 50;
+      const y1 = ar.from.r * 100 + 50;
+      const x2 = ar.to.c * 100 + 50;
+      const y2 = ar.to.r * 100 + 50;
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const len = Math.hypot(dx, dy) || 1;
+      const tx = x2 - (dx / len) * 20;
+      const ty = y2 - (dy / len) * 20;
+      const markerId = ar.color === '#ff4d6d' ? 'arrow-red' : ar.color === '#3b9ae1' ? 'arrow-blue' : 'arrow-gold';
+      const dash = ar.dashed ? 'stroke-dasharray="16 10"' : '';
+      parts.push(`
+        <line x1="${x1}" y1="${y1}" x2="${tx}" y2="${ty}"
+          stroke="${ar.color}" stroke-width="14" stroke-linecap="round"
+          ${dash} opacity="0.88" marker-end="url(#${markerId})" />
+      `);
+    }
+
+    for (const mk of app.overlayMarks) {
+      const cx = mk.c * 100 + 50;
+      const cy = mk.r * 100 + 50;
+      if (mk.type === 'lock') {
+        parts.push(`
+          <g transform="translate(${cx}, ${cy})">
+            <circle cx="0" cy="0" r="24" fill="rgba(255, 183, 3, 0.85)" stroke="#fff" stroke-width="4" />
+            <text x="0" y="9" text-anchor="middle" font-size="26" font-weight="bold" fill="#fff">✕</text>
+          </g>
+        `);
+      } else if (mk.type === 'check') {
+        parts.push(`
+          <circle cx="${cx}" cy="${cy}" r="44" fill="none" stroke="#ff3b5c" stroke-width="8" stroke-dasharray="12 8" />
+        `);
+      }
+    }
+
+    el.overlay.innerHTML = parts.join('');
+  }
+
+  // ==================== MODALS: LEVEL PICKER, POKEDEX, STICKERS ====================
+  function renderLevelPicker() {
+    const world = getCurrentWorld();
+    if (!world) return;
+    el.modalLevelsTitle.textContent = `${world.icon} ${world.title} · 选择关卡`;
+    el.levelsGrid.innerHTML = '';
+
+    world.puzzles.forEach((p, idx) => {
+      const done = !!app.progress.solved[p.id];
+      const tile = document.createElement('button');
+      tile.className = `level-tile ${done ? 'done' : ''} ${idx === app.puzzleIdx ? 'current' : ''}`;
+      tile.innerHTML = `
+        <div class="level-tile-num">${done ? '⭐' : '🔹'} 第 ${idx + 1} 关</div>
+        <div class="level-tile-name">${p.title}</div>
+      `;
+      tile.addEventListener('click', () => {
+        A.playSelect();
+        el.modalLevels.classList.add('hidden');
+        startPuzzle(world.id, idx);
+      });
+      el.levelsGrid.appendChild(tile);
+    });
+  }
+
+  function renderPokedex() {
+    const patterns = {
+      k: [[1,1],[1,2],[1,3],[2,1],[2,3],[3,1],[3,2],[3,3]],
+      q: [
+        [0,2],[1,2],[3,2],[4,2],[2,0],[2,1],[2,3],[2,4],
+        [0,0],[1,1],[3,3],[4,4],[0,4],[1,3],[3,1],[4,0],
+      ],
+      r: [[0,2],[1,2],[3,2],[4,2],[2,0],[2,1],[2,3],[2,4]],
+      b: [[0,0],[1,1],[3,3],[4,4],[0,4],[1,3],[3,1],[4,0]],
+      n: [[0,1],[0,3],[1,0],[1,4],[3,0],[3,4],[4,1],[4,3]],
+      p: [[1,2],[1,1],[1,3]],
+    };
+
+    const types = ['k', 'q', 'r', 'b', 'n', 'p'];
+    el.pokedexGrid.innerHTML = '';
+
+    const teams = [
+      { color: 'w', title: '☀️ 白方：小智战队（点一点听声音）' },
+      { color: 'b', title: '🌙 黑方：竹兰冠军队（点一点听声音）' },
+    ];
+
+    for (const team of teams) {
+      const heading = document.createElement('div');
+      heading.className = 'pokedex-team-heading';
+      heading.textContent = team.title;
+      el.pokedexGrid.appendChild(heading);
+
+      for (const t of types) {
+        const info = P.POKEMON_INFO[team.color][t];
+        const reach = new Set(patterns[t].map(([r, c]) => `${r},${c}`));
+        let miniHtml = '<div class="mini-board">';
+        for (let r = 0; r < 5; r++) {
+          for (let c = 0; c < 5; c++) {
+            const isC = r === 2 && c === 2;
+            const isR = reach.has(`${r},${c}`);
+            const shade = (r + c) % 2 === 0 ? 'l' : 'd';
+            miniHtml += `<div class="mini-sq ${shade} ${isC ? 'center' : ''} ${isR ? 'reach' : ''}">${isC ? '★' : ''}</div>`;
+          }
+        }
+        miniHtml += '</div>';
+
+        const card = document.createElement('button');
+        card.className = `pokedex-card pokedex-${team.color}`;
+        card.innerHTML = `
+          <div class="pokedex-top">
+            <div class="pokedex-svg">${P.getPieceSVG(team.color, t, app.theme)}</div>
+            ${miniHtml}
+          </div>
+          <div class="pokedex-name">${info.name}（${info.role}）</div>
+          <div class="pokedex-tip">${info.moveTip}</div>
+        `;
+        card.addEventListener('click', () => {
+          A.playPokemonVoice(team.color, t);
+        });
+        el.pokedexGrid.appendChild(card);
+      }
+    }
+  }
+
+  function renderStickers() {
+    const stars = getTotalStars();
+    const unlockedCount = P.STICKERS.filter((s) => stars >= s.starsNeeded).length;
+    el.stickersSummary.textContent = `当前共有 ⭐ ${stars} 颗星星，已收集 ${unlockedCount} / ${P.STICKERS.length} 张精灵贴纸！`;
+    el.stickersGrid.innerHTML = '';
+
+    for (const st of P.STICKERS) {
+      const unlocked = stars >= st.starsNeeded;
+      const [color, type] = st.svgKey.split('_');
+      const card = document.createElement('div');
+      card.className = `sticker-card ${unlocked ? '' : 'locked'}`;
+      card.style.background = unlocked ? st.bg : '';
+      card.innerHTML = `
+        <div class="sticker-svg">${P.getPieceSVG(color, type, 'pokemon')}</div>
+        <div class="sticker-name">${unlocked ? `${st.emoji} ${st.name}` : '❓ 神秘精灵'}</div>
+        <div class="sticker-req">${unlocked ? '✨ 已解锁' : `需要 ⭐ ${st.starsNeeded} 颗星`}</div>
+      `;
+      if (unlocked) {
+        card.style.cursor = 'pointer';
+        card.addEventListener('click', () => {
+          A.playPokemonVoice(color, type);
+        });
+      }
+      el.stickersGrid.appendChild(card);
+    }
+  }
+
+  // ==================== CONFETTI CELEBRATION ====================
+  function launchConfetti() {
+    const canvas = $('confetti-canvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+
+    const colors = ['#ffb703', '#ff595e', '#3ec483', '#3b9ae1', '#c77dff', '#ff8fab'];
+    const pieces = Array.from({ length: 75 }, () => ({
+      x: canvas.width * (0.2 + Math.random() * 0.6),
+      y: canvas.height * 0.25,
+      vx: (Math.random() - 0.5) * 14,
+      vy: -6 - Math.random() * 10,
+      size: 7 + Math.random() * 7,
+      color: colors[Math.floor(Math.random() * colors.length)],
+      rot: Math.random() * Math.PI * 2,
+      vrot: (Math.random() - 0.5) * 0.28,
+    }));
+
+    let frame = 0;
+    function tick() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      for (const p of pieces) {
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 0.34;
+        p.rot += p.vrot;
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.62);
+        ctx.restore();
+      }
+      frame++;
+      if (frame < 110) requestAnimationFrame(tick);
+      else ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+    requestAnimationFrame(tick);
+  }
+
+  init();
+})();

@@ -1,0 +1,36 @@
+# 小智 vs 竹兰 · 宝可梦象棋乐园（AI 交接说明书）
+
+> 当家长换到 Windows 笔记本或其他电脑继续开发时，先读本文件即可 100% 接手全部背景与约定。
+
+## 1. 目标用户与设计原则
+- **玩家**：5 岁小女孩，刚学会国际象棋规则并刚开始实战，主要在 **iPad 触屏**上玩（不会用鼠标，点击优先 + 拖放辅助，防误触滚动）。
+- **家长偏好**：
+  - 不使用技术术语，沟通尽量大白话，改完直接验证。
+  - **禁止使用 AI/TTS 机械语音旁白，也禁止使用任天堂 Switch 游戏里的老式电子怪叫**；全部使用已试听通过的真·动画原声 MP3（存放在 `sounds/sfx/`）。
+  - 棋子画面全部采用官方高清宝可梦图鉴透明 PNG + 官方训练家立绘（存放在 `assets/`），白方配暖白金底座、黑方配深紫暗夜底座，右下角保留经典棋子角标，顶部可一键切回经典棋子。
+
+## 2. 最终确认的 12 位角色与音效映射
+| 棋子 | 白方：小智队（`assets/w_*.png`） | 音效（`sounds/sfx/`） | 黑方：竹兰队（`assets/b_*.png`） | 音效（`sounds/sfx/`） |
+| :--- | :--- | :--- | :--- | :--- |
+| ♔ 国王 | 小智 (`w_k.png`) | `ash_1..3.mp3`（3条随机，含松本梨香原声） | 竹兰 (`b_k.png`) | `cynthia_1..2.mp3`（2条随机） |
+| ♕ 王后 | 皮卡丘 (`w_q.png`) | `pika_tap_1..5.mp3`（5条随机）+ 吃子大招 `pika_thunderbolt.mp3`（十万伏特） | 梦幻 (`b_q.png`) | `mew_1..4.mp3`（4条随机） |
+| ♖ 战车 | 小火龙 (`w_r.png`) | `charmander_1.mp3` | 烈咬陆鲨 (`b_r.png`) | `garchomp_roar.mp3`（喷火龙龙吼） |
+| ♗ 大象 | 妙蛙种子 (`w_b.png`) | `bulbasaur_1.mp3` | 果然翁 (`b_b.png`) | `wobbuffet_1.mp3` |
+| ♘ 小马 | 甲贺忍蛙 (`w_n.png`) | `greninja_1.mp3` | 谜拟Q (`b_n.png`) | `mimikyu_1.mp3` |
+| ♙ 小兵 | 伊布 (`w_p.png`) | `eevee_1..4.mp3`（4条随机） | 可达鸭 (`b_p.png`) | `psyduck_1.mp3` |
+
+## 3. 核心模块与文件结构
+- `index.html` / `styles.css`：纯静态网页（零构建步骤，直接兼容 GitHub Pages、Mac、Windows、iPad Safari）。
+- `js/engine.js`：纯 JS 国际象棋完整规则引擎（含将军、将死、逼和、攻击检测、挂子分析）。
+- `js/pieces.js`：12 位官方图鉴棋子徽章、经典棋子 SVG 切换、12 张可收集贴纸配置。
+- `js/audio.js`：多条原声不重复随机播放、吃子技能音效与属性合成层、升级/中心回复胜利曲。
+- `js/puzzles.js`：42 道分级题库（`capture` 抓落单 12 关、`defend` 护伙伴 12 关、`mate1` 一步杀 18 关）。
+- `js/ai.js`：温柔对战 AI（3 种预设棋局）+ **杀王残局特训**（双车杀王、单后杀王、单车杀王，各 4 套摆法 + 逃跑国王 AI + 智能提示）。
+- `js/app.js`：主界面控制器、iPad 触控交互、吃子技能动效、**每日 3 项日常任务 & 连续打卡精灵球印章领奖励**、`localStorage` 存档。
+- `test_verify.js`：Node.js 自动化测试脚本（每次改题库或规则后运行 `node test_verify.js` 确保 100% 通过）。
+- `点我启动给iPad玩.command`（Mac 本地局域网启动） / `点我启动给iPad玩.bat`（Windows 本地局域网启动）。
+
+## 4. 改完代码后的标准检查与发布流程
+1. 修改静态资源时记得同步递增 `index.html` 与 `js/pieces.js`、`js/audio.js` 里的 `?v=N` 缓存版本号，防止 iPad Safari 缓存旧文件。
+2. 运行 `node test_verify.js` 确认全部 42 关 + 3 种对战 + 12 组残局摆法通过。
+3. 提交并推送到 GitHub（`git add . && git commit -m "..." && git push`），GitHub Pages 约 1 分钟自动更新 iPad 线上版。
