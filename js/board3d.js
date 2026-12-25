@@ -1,0 +1,3559 @@
+/**
+ * board3d.js — Three.js 3D Pokémon Battle Chess Arena (Legends: Arceus / Z-A Inspired)
+ * Features:
+ *  - Loads all 10 real 3D Pokémon .glb game models locally via GLTFLoader + DRACOLoader + SkeletonUtils
+ *    standing directly on the sunlit battle arena tiles (no chess-piece pedestal look!)
+ *  - Plays native GLB skeletal animations (idle loops + attack animations) + lively procedural breathing/floating
+ *  - Custom-sculpted 3D Nintendo-Chibi Ash (小智) & Cynthia (竹兰) Trainer Kings
+ *  - Sleek Legends-style ground team aura rings (Warm Sun-Gold for Ash, Royal Amethyst for Cynthia)
+ *  - Classic Mode: Procedurally sculpted 3D Staunton chess pieces
+ *  - Full teaching overlays in 3D: glowing stepping orbs, capture rings, endgame fence,
+ *    danger radar badges, 3D arched hint/threat arrows, checkmate locks, parabolic jumps & elemental particle FX
+ */
+(function (root) {
+  'use strict';
+
+  const ROLE_SYMBOLS = { k: '♔', q: '♕', r: '♖', b: '♗', n: '♘', p: '♙' };
+  const MODEL_VER = 'v17';
+
+  // Target 3D sizes (world units, 1 square = 1.0) & per-model orientation/animation tuning
+  const MODEL_SPECS = {
+    w_q: { targetH: 1.02, maxFoot: 0.90, floatY: 0.0,  preRotX: 0,           preRotY: 0,       useIdleAnim: false, scaleBoost: 1.14 }, // 皮卡丘 Pikachu
+    w_r: { targetH: 0.98, maxFoot: 0.88, floatY: 0.0,  preRotX: 0,           preRotY: 0,       useIdleAnim: false, scaleBoost: 1.04 }, // 小火龙 Charmander
+    w_b: { targetH: 0.78, maxFoot: 0.88, floatY: 0.0,  preRotX: 0,           preRotY: 0,       useIdleAnim: true,  scaleBoost: 1.0  }, // 妙蛙种子 Bulbasaur
+    w_n: { targetH: 1.10, maxFoot: 0.92, floatY: 0.0,  preRotX: -Math.PI/2,  preRotY: Math.PI, useIdleAnim: true,  scaleBoost: 1.04 }, // 甲贺忍蛙 Greninja
+    w_p: { targetH: 0.76, maxFoot: 0.80, floatY: 0.0,  preRotX: 0,           preRotY: 0,       useIdleAnim: false, scaleBoost: 1.0  }, // 伊布 Eevee
+    b_q: { targetH: 1.02, maxFoot: 1.04, floatY: 0.20, preRotX: 0,           preRotY: 0,       useIdleAnim: false, scaleBoost: 1.72 }, // 梦幻 Mew (regal floating Queen!)
+    b_r: { targetH: 1.24, maxFoot: 0.94, floatY: 0.0,  preRotX: 0,           preRotY: 0,       useIdleAnim: false, scaleBoost: 1.0  }, // 烈咬陆鲨 Garchomp
+    b_b: { targetH: 0.96, maxFoot: 0.82, floatY: 0.0,  preRotX: 0,           preRotY: 0,       useIdleAnim: false, scaleBoost: 1.0  }, // 果然翁 Wobbuffet
+    b_n: { targetH: 0.88, maxFoot: 0.84, floatY: 0.0,  preRotX: 0,           preRotY: 0,       useIdleAnim: true,  scaleBoost: 1.08 }, // 谜拟Q Mimikyu
+    b_p: { targetH: 0.78, maxFoot: 0.78, floatY: 0.0,  preRotX: 0,           preRotY: 0,       useIdleAnim: false, scaleBoost: 1.0  }, // 可达鸭 Psyduck
+  };
+
+  const POKEMON_MODEL_KEYS = Object.keys(MODEL_SPECS);
+
+  const CAMERA_PRESETS = {
+    '3d':    { theta: 0, phi: 0.85, radius: 15.2, targetY: 0.32, targetZ: -0.22 }, // ~41° Nintendo Switch diorama 3D!
+    'top3d': { theta: 0, phi: 0.36, radius: 14.3, targetY: 0.0,  targetZ: 0.04 },  // ~69° high pseudo-3D view
+  };
+
+  let THREE = null;
+
+  // Core Three.js state
+  let container = null;
+  let renderer = null;
+  let scene = null;
+  let camera = null;
+  let gltfLoader = null;
+  let rafId = null;
+  let resizeObserver = null;
+  let isVisible = false;
+  let initialized = false;
+  let webglSupported = null;
+  let onCameraOffsetChange = null;
+
+  // Lighting & live world material refs (for dynamic 3D scenes & weather!)
+  let fxLight = null;
+  let fxLightIntensity = 0;
+  let cameraShake = 0;
+  const worldRefs = {};
+
+  // Camera spherical interpolation state
+  let currentPreset = '3d';
+  const camCur = { ...CAMERA_PRESETS['3d'] };
+  const camTarget = { ...CAMERA_PRESETS['3d'] };
+  let orbitDrag = null;
+
+  // Board groups & meshes
+  let boardRoot = null;
+  let tileEntries = [];        // [r][c] = { group, overlay, borderMesh, curY, targetY, velY, pulse, baseOpacity }
+  const tileBaseTopY = 0.18;
+  let isFlipped = false;       // true when player plays Black (Cynthia's team at bottom!)
+  let fileStripMesh = null;
+  let rankStripMesh = null;
+  let piecesGroup = null;
+  let indicatorsGroup = null;
+  let lastMoveTrailGroup = null;
+  let arrowsGroup = null;
+  let hoverPathGroup = null;
+  let feCursorGroup = null;
+  let fxGroup = null;
+  let dustGroup = null;
+
+  // Fire Emblem interactive hover cursor & tactical path state
+  let hoverSq = null;
+  let lastHoverPathKey = '';
+  const feCursorPos = { x: 0, z: 0, initialized: false };
+
+  // Active pieces map: "r,c" -> entry
+  // entry: { group, modelRoot, hitMesh, color, type, theme, r, c, anim, phase, wobbleEnd, dangerSprite, mixer, floatY, isPlaceholder, baseYaw }
+  let activePieces = new Map();
+  let lastRenderedMoveKey = null;
+  let lastSnapshot = null;
+
+  // GLB template cache: key ("w_q", etc.) -> { scene, animations, scale, offsetX, offsetY, offsetZ }
+  const glbCache = new Map();
+  const glbLoading = new Set();
+
+  // Dragging 3D state
+  let dragPieceKey = null;
+  let dragWorldPos = null;
+  let hoverRingMesh = null;
+
+  // Animated items
+  let selectedHaloGroup = null;
+  let pulsingItems = [];
+  let activeFxParticles = [];
+  let activeFxRings = [];
+  let activeKnockedPieces = [];
+  let activeSkillAttacks = [];   // 3D skill beams, fireballs, lightning, shuriken, claws, pokeball!
+  let activeShadowPools = [];    // Mimikyu underground Shadow Sneak gliding pools!
+  let lastCombatMoveKey = null;
+  let ambientMotes = null;
+
+  // Caches
+  const battlePadMatCache = new Map();
+  const trainerFaceTexCache = new Map();
+  const dangerBadgeTexCache = { tex: null };
+  const lockBadgeTexCache = { tex: null };
+  const sharedMats = {};
+  const sharedGeos = {};
+
+  // Reusable math
+  let raycaster = null;
+  let boardPlane = null;
+  let dragPlane = null;
+  let ndc = null;
+  let tmpHit = null;
+
+  function isSupported() {
+    if (webglSupported !== null) return webglSupported;
+    if (typeof window === 'undefined' || !window.THREE) {
+      webglSupported = false;
+      return false;
+    }
+    try {
+      const c = document.createElement('canvas');
+      const gl = c.getContext('webgl2') || c.getContext('webgl') || c.getContext('experimental-webgl');
+      webglSupported = !!gl;
+    } catch (_) {
+      webglSupported = false;
+    }
+    return webglSupported;
+  }
+
+  function rcToWorld(r, c) {
+    const dr = isFlipped ? 7 - r : r;
+    const dc = isFlipped ? 7 - c : c;
+    return { x: dc - 3.5, z: dr - 3.5 };
+  }
+
+  function worldToRC(x, z) {
+    const dc = Math.floor(x + 4);
+    const dr = Math.floor(z + 4);
+    if (dr < 0 || dr > 7 || dc < 0 || dc > 7) return null;
+    return {
+      r: isFlipped ? 7 - dr : dr,
+      c: isFlipped ? 7 - dc : dc,
+    };
+  }
+
+  function applyBoardFlip(flipped) {
+    const next = !!flipped;
+    if (next === isFlipped) return;
+    isFlipped = next;
+
+    // Update coordinate strips along the wooden border (a-h / h-a and 8-1 / 1-8)
+    if (fileStripMesh) {
+      if (fileStripMesh.material.map) fileStripMesh.material.map.dispose();
+      fileStripMesh.material.map = createCoordStripTexture(
+        isFlipped ? ['h', 'g', 'f', 'e', 'd', 'c', 'b', 'a'] : ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'],
+        false
+      );
+      fileStripMesh.material.needsUpdate = true;
+    }
+    if (rankStripMesh) {
+      if (rankStripMesh.material.map) rankStripMesh.material.map.dispose();
+      rankStripMesh.material.map = createCoordStripTexture(
+        isFlipped ? ['1', '2', '3', '4', '5', '6', '7', '8'] : ['8', '7', '6', '5', '4', '3', '2', '1'],
+        true
+      );
+      rankStripMesh.material.needsUpdate = true;
+    }
+
+    // Reposition all 64 tile blocks to match flipped mapping (color parity stays identical!)
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const pos = rcToWorld(r, c);
+        tileEntries[r][c].group.position.set(pos.x, tileEntries[r][c].curY, pos.z);
+      }
+    }
+
+    // Clear active pieces so they cleanly rebuild at flipped squares & facing directions
+    for (const oldEntry of activePieces.values()) {
+      piecesGroup.remove(oldEntry.group);
+    }
+    activePieces.clear();
+    lastRenderedMoveKey = null;
+    feCursorPos.initialized = false;
+  }
+
+  // ==================== PROCEDURAL TEXTURES ====================
+  function createArenaRimTexture() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d');
+
+    const grad = ctx.createLinearGradient(0, 0, 512, 512);
+    grad.addColorStop(0, '#d8a66c');
+    grad.addColorStop(0.5, '#c2884b');
+    grad.addColorStop(1, '#ae7338');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 512);
+
+    for (let i = 0; i < 90; i++) {
+      const y = (i / 90) * 512;
+      ctx.strokeStyle = i % 3 === 0 ? 'rgba(98, 54, 18, 0.13)' : 'rgba(255, 232, 192, 0.11)';
+      ctx.lineWidth = 1.5 + (i % 4);
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      for (let x = 0; x <= 512; x += 64) {
+        ctx.lineTo(x, y + Math.sin(x * 0.014 + i * 0.6) * 5);
+      }
+      ctx.stroke();
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.encoding = THREE.sRGBEncoding;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    return tex;
+  }
+
+  function createTacticalTileOverlayTexture() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+
+    // Fire Emblem glowing translucent tile fill + subtle crisp diagonal tactical stripes + bright inner bevel!
+    const grad = ctx.createRadialGradient(128, 128, 12, 128, 128, 165);
+    grad.addColorStop(0, 'rgba(255, 255, 255, 0.52)');
+    grad.addColorStop(0.75, 'rgba(255, 255, 255, 0.72)');
+    grad.addColorStop(1, 'rgba(255, 255, 255, 0.96)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 256);
+
+    // Subtle Fire Emblem diagonal holographic scanlines
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.lineWidth = 6;
+    for (let i = -256; i < 512; i += 28) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i + 256, 256);
+      ctx.stroke();
+    }
+
+    // Bright luminous crisp inner tactical frame border
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 18;
+    ctx.strokeRect(9, 9, 238, 238);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.encoding = THREE.sRGBEncoding;
+    return tex;
+  }
+
+  function createTileTexture(isLight) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+
+    if (isLight) {
+      // Sunlit Lumiose plaza sandstone-cream
+      const g = ctx.createRadialGradient(112, 102, 12, 128, 128, 185);
+      g.addColorStop(0, '#fdf7e7');
+      g.addColorStop(1, '#efe1c1');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 256, 256);
+
+      ctx.strokeStyle = 'rgba(176, 142, 92, 0.16)';
+      ctx.lineWidth = 8;
+      ctx.strokeRect(4, 4, 248, 248);
+    } else {
+      // Lush Arceus / Z-A battle meadow grass
+      const g = ctx.createRadialGradient(112, 102, 12, 128, 128, 185);
+      g.addColorStop(0, '#89c474');
+      g.addColorStop(1, '#68a355');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 256, 256);
+
+      for (let i = 0; i < 70; i++) {
+        const x = (i * 53) % 240 + 8;
+        const y = (i * 89) % 240 + 8;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(34,76,28,0.09)';
+        ctx.beginPath();
+        ctx.arc(x, y, 2.5 + (i % 4), 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.strokeStyle = 'rgba(42, 86, 34, 0.18)';
+      ctx.lineWidth = 8;
+      ctx.strokeRect(4, 4, 248, 248);
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.encoding = THREE.sRGBEncoding;
+    return tex;
+  }
+
+  function createShadowTexture() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    const g = ctx.createRadialGradient(128, 128, 18, 128, 128, 122);
+    g.addColorStop(0, 'rgba(35, 24, 12, 0.45)');
+    g.addColorStop(0.6, 'rgba(35, 24, 12, 0.18)');
+    g.addColorStop(1, 'rgba(35, 24, 12, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 256);
+    return new THREE.CanvasTexture(canvas);
+  }
+
+  /**
+   * Draws ultra-bold, unmistakable Staunton chess silhouettes (NO circle!) directly on a 512x512 floor emblem
+   * so each 3D Pokémon stands straight on top of its glowing ♔/♕/♖/♗/♘/♙ crest!
+   */
+  function drawChessEmblemPath(ctx, type) {
+    ctx.beginPath();
+    if (type === 'k') {
+      // ♔ KING: Bold Royal Cross + Crown Crest + Wide Pedestal Base
+      // Cross top
+      ctx.moveTo(234, 34); ctx.lineTo(278, 34);
+      ctx.lineTo(278, 72); ctx.lineTo(318, 72);
+      ctx.lineTo(318, 114); ctx.lineTo(278, 114);
+      ctx.lineTo(278, 146);
+      // Right royal crown lobe
+      ctx.bezierCurveTo(366, 128, 444, 188, 422, 274);
+      ctx.quadraticCurveTo(404, 336, 368, 376);
+      // Wide royal stepped base
+      ctx.lineTo(418, 412); ctx.lineTo(418, 468);
+      ctx.lineTo(94, 468); ctx.lineTo(94, 412);
+      ctx.lineTo(144, 376);
+      // Left royal crown lobe
+      ctx.quadraticCurveTo(108, 336, 90, 274);
+      ctx.bezierCurveTo(68, 188, 146, 128, 234, 146);
+      ctx.lineTo(234, 114); ctx.lineTo(194, 114);
+      ctx.lineTo(194, 72); ctx.lineTo(234, 72);
+      ctx.closePath();
+    } else if (type === 'q') {
+      // ♕ QUEEN: Bold Glamorous 5-Point Royal Crown Silhouette!
+      ctx.moveTo(64, 152);
+      ctx.lineTo(144, 294);
+      ctx.lineTo(154, 102);
+      ctx.lineTo(212, 268);
+      ctx.lineTo(256, 78);
+      ctx.lineTo(300, 268);
+      ctx.lineTo(358, 102);
+      ctx.lineTo(368, 294);
+      ctx.lineTo(448, 152);
+      ctx.lineTo(396, 378);
+      ctx.lineTo(426, 418);
+      ctx.lineTo(426, 466);
+      ctx.lineTo(86, 466);
+      ctx.lineTo(86, 418);
+      ctx.lineTo(116, 378);
+      ctx.closePath();
+    } else if (type === 'r') {
+      // ♖ ROOK: Chunky Iconic Castle Fortress with 3 Tall Battlements!
+      ctx.moveTo(92, 62);
+      ctx.lineTo(170, 62); ctx.lineTo(170, 126);
+      ctx.lineTo(216, 126); ctx.lineTo(216, 62);
+      ctx.lineTo(296, 62); ctx.lineTo(296, 126);
+      ctx.lineTo(342, 126); ctx.lineTo(342, 62);
+      ctx.lineTo(420, 62);
+      ctx.lineTo(420, 194);
+      ctx.lineTo(372, 226);
+      ctx.lineTo(384, 382);
+      ctx.lineTo(430, 416);
+      ctx.lineTo(430, 468);
+      ctx.lineTo(82, 468);
+      ctx.lineTo(82, 416);
+      ctx.lineTo(128, 382);
+      ctx.lineTo(140, 226);
+      ctx.lineTo(92, 194);
+      ctx.closePath();
+    } else if (type === 'b') {
+      // ♗ BISHOP: Bold Pointed Miter Silhouette + Wide Base!
+      ctx.moveTo(256, 86);
+      ctx.bezierCurveTo(364, 150, 398, 264, 356, 372);
+      ctx.lineTo(420, 412);
+      ctx.lineTo(420, 468);
+      ctx.lineTo(92, 468);
+      ctx.lineTo(92, 412);
+      ctx.lineTo(156, 372);
+      ctx.bezierCurveTo(114, 264, 148, 150, 256, 86);
+      ctx.closePath();
+    } else if (type === 'n') {
+      // ♘ KNIGHT: Bold Unmistakable Chess Horse Head Silhouette!
+      ctx.moveTo(112, 468);
+      ctx.lineTo(418, 468);
+      ctx.lineTo(418, 412);
+      ctx.lineTo(388, 386);
+      // Curved arched mane & back of horse
+      ctx.bezierCurveTo(428, 256, 404, 114, 280, 74);
+      ctx.lineTo(246, 34); // pointed ear!
+      ctx.lineTo(212, 84);
+      // Forehead down to bold snout
+      ctx.quadraticCurveTo(132, 128, 86, 206);
+      ctx.quadraticCurveTo(64, 246, 102, 272);
+      ctx.quadraticCurveTo(136, 286, 184, 256);
+      // Chin & throat curving down to chest
+      ctx.quadraticCurveTo(222, 232, 232, 268);
+      ctx.quadraticCurveTo(176, 318, 144, 386);
+      ctx.lineTo(112, 412);
+      ctx.closePath();
+    } else {
+      // ♙ PAWN: Bold Classic Chess Pawn Body + Wide Base (head circle drawn right on top!)
+      ctx.moveTo(206, 188);
+      ctx.lineTo(306, 188);
+      ctx.quadraticCurveTo(334, 224, 312, 252);
+      ctx.quadraticCurveTo(352, 318, 368, 382);
+      ctx.lineTo(416, 416);
+      ctx.lineTo(416, 468);
+      ctx.lineTo(96, 468);
+      ctx.lineTo(96, 416);
+      ctx.lineTo(144, 382);
+      ctx.quadraticCurveTo(160, 318, 200, 252);
+      ctx.quadraticCurveTo(178, 224, 206, 188);
+      ctx.closePath();
+    }
+  }
+
+  /**
+   * Builds a clean, high-transparency luminous Holographic Crystal Chess Emblem (NO circle, NO muddy fill!)
+   * directly under each Pokémon:
+   *  - Airy translucent glass fill (~18%-24% opacity) so the Fire Emblem tiles & grass shine right through cleanly
+   *  - Crisp glowing double-line silhouette contour so ♔ / ♕ / ♖ / ♗ / ♘ / ♙ reads effortlessly
+   *  - White Team (Ash): Luminous sunlit gold & pearl-white crystal outline
+   *  - Black Team (Cynthia): Luminous royal amethyst & pale-lavender crystal outline
+   */
+  function getBattleRolePadMaterial(color, type) {
+    const key = `${color}_${type}`;
+    if (battlePadMatCache.has(key)) return battlePadMatCache.get(key);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, 512, 512);
+
+    const isWhite = color === 'w';
+    const fillGrad = ctx.createLinearGradient(0, 40, 0, 470);
+    if (isWhite) {
+      fillGrad.addColorStop(0, 'rgba(255, 253, 240, 0.28)');
+      fillGrad.addColorStop(0.55, 'rgba(255, 232, 145, 0.20)');
+      fillGrad.addColorStop(1, 'rgba(255, 198, 56, 0.15)');
+    } else {
+      fillGrad.addColorStop(0, 'rgba(196, 140, 255, 0.28)');
+      fillGrad.addColorStop(0.55, 'rgba(139, 72, 230, 0.22)');
+      fillGrad.addColorStop(1, 'rgba(88, 28, 165, 0.18)');
+    }
+
+    const strokeOuter = isWhite ? 'rgba(245, 166, 18, 0.94)' : 'rgba(168, 85, 247, 0.94)';
+    const strokeInner = isWhite ? 'rgba(255, 255, 255, 0.92)' : 'rgba(245, 224, 255, 0.92)';
+    const glowColor = isWhite ? 'rgba(255, 200, 52, 0.85)' : 'rgba(192, 132, 252, 0.90)';
+    const detailColor = isWhite ? 'rgba(255, 246, 204, 0.85)' : 'rgba(238, 208, 255, 0.85)';
+
+    const drawCrystalShape = (drawFn) => {
+      // 1. Airy high-transparency glass fill
+      ctx.save();
+      drawFn();
+      ctx.fillStyle = fillGrad;
+      ctx.fill();
+
+      // 2. Radiant outer holographic contour
+      ctx.shadowColor = glowColor;
+      ctx.shadowBlur = 16;
+      ctx.lineWidth = 15;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = strokeOuter;
+      ctx.stroke();
+
+      // 3. Razor-crisp bright inner specular rim
+      ctx.shadowBlur = 0;
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = strokeInner;
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    // Draw main chess silhouette
+    drawCrystalShape(() => drawChessEmblemPath(ctx, type));
+
+    // Clean luminous inner accent lines
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (type === 'q') {
+      const pearls = [[64, 140], [154, 92], [256, 66], [358, 92], [448, 140]];
+      for (const [px, py] of pearls) {
+        drawCrystalShape(() => {
+          ctx.beginPath();
+          ctx.arc(px, py, 22, 0, Math.PI * 2);
+        });
+      }
+      ctx.strokeStyle = detailColor;
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(132, 378); ctx.lineTo(380, 378);
+      ctx.stroke();
+    } else if (type === 'b') {
+      drawCrystalShape(() => {
+        ctx.beginPath();
+        ctx.arc(256, 60, 26, 0, Math.PI * 2);
+      });
+      ctx.strokeStyle = detailColor;
+      ctx.lineWidth = 12;
+      ctx.beginPath();
+      ctx.moveTo(212, 232); ctx.lineTo(300, 232);
+      ctx.moveTo(256, 188); ctx.lineTo(256, 276);
+      ctx.stroke();
+    } else if (type === 'p') {
+      drawCrystalShape(() => {
+        ctx.beginPath();
+        ctx.arc(256, 126, 70, 0, Math.PI * 2);
+      });
+    } else if (type === 'n') {
+      ctx.fillStyle = strokeInner;
+      ctx.beginPath();
+      ctx.arc(198, 162, 13, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = detailColor;
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(160, 396); ctx.lineTo(374, 396);
+      ctx.stroke();
+    } else if (type === 'r') {
+      ctx.strokeStyle = detailColor;
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(132, 212); ctx.lineTo(380, 212);
+      ctx.moveTo(142, 384); ctx.lineTo(370, 384);
+      ctx.stroke();
+    } else if (type === 'k') {
+      ctx.strokeStyle = detailColor;
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(154, 378); ctx.lineTo(358, 378);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.encoding = THREE.sRGBEncoding;
+    tex.anisotropy = 4;
+
+    const mat = new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.94,
+    });
+    battlePadMatCache.set(key, mat);
+    return mat;
+  }
+
+  function createCoordStripTexture(labels, vertical) {
+    const canvas = document.createElement('canvas');
+    canvas.width = vertical ? 96 : 1024;
+    canvas.height = vertical ? 1024 : 96;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    ctx.font = '900 44px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    for (let i = 0; i < 8; i++) {
+      const cx = vertical ? 48 : (i + 0.5) * 128;
+      const cy = vertical ? (i + 0.5) * 128 : 48;
+      ctx.fillStyle = 'rgba(68, 36, 8, 0.55)';
+      ctx.fillText(labels[i], cx + 2, cy + 2);
+      ctx.fillStyle = '#fff3d1';
+      ctx.fillText(labels[i], cx, cy);
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.encoding = THREE.sRGBEncoding;
+    return tex;
+  }
+
+  function getTrainerFaceTexture(color) {
+    if (trainerFaceTexCache.has(color)) return trainerFaceTexCache.get(color);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+
+    // Warm anime skin base
+    ctx.fillStyle = color === 'w' ? '#ffddc2' : '#ffe6d5';
+    ctx.fillRect(0, 0, 256, 256);
+
+    if (color === 'w') {
+      // Ash Ketchum: lively big brown anime eyes + iconic cheek Z-marks + bright smile!
+      const drawEye = (cx) => {
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.ellipse(cx, 126, 22, 26, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#4a2511';
+        ctx.beginPath();
+        ctx.ellipse(cx, 128, 16, 21, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#1a0c05';
+        ctx.beginPath();
+        ctx.ellipse(cx, 130, 9, 12, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(cx - 5, 118, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(cx + 6, 136, 3, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Bold top eyelash
+        ctx.strokeStyle = '#1d1d1d';
+        ctx.lineWidth = 6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(cx, 126, 23, Math.PI * 1.15, Math.PI * 1.85);
+        ctx.stroke();
+      };
+      drawEye(90);
+      drawEye(166);
+
+      // Iconic Ash cheek lightning marks
+      ctx.strokeStyle = '#5c3c24';
+      ctx.lineWidth = 4;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(58, 152); ctx.lineTo(72, 150); ctx.lineTo(64, 160); ctx.lineTo(78, 158);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(198, 152); ctx.lineTo(184, 150); ctx.lineTo(192, 160); ctx.lineTo(178, 158);
+      ctx.stroke();
+
+      // Happy confident grin
+      ctx.strokeStyle = '#a34836';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(128, 166, 18, 0.15 * Math.PI, 0.85 * Math.PI);
+      ctx.stroke();
+    } else {
+      // Cynthia: cool serene silver-grey champion eyes + soft smile!
+      const drawEye = (cx) => {
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.ellipse(cx, 128, 21, 22, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#58627a';
+        ctx.beginPath();
+        ctx.ellipse(cx, 129, 14, 17, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#1f2433';
+        ctx.beginPath();
+        ctx.ellipse(cx, 130, 8, 10, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(cx - 5, 121, 5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = '#1c1826';
+        ctx.lineWidth = 6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(cx, 128, 22, Math.PI * 1.12, Math.PI * 1.88);
+        ctx.stroke();
+      };
+      drawEye(92);
+      drawEye(164);
+
+      // Soft blush
+      ctx.fillStyle = 'rgba(255, 148, 168, 0.25)';
+      ctx.beginPath(); ctx.ellipse(76, 152, 14, 8, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(180, 152, 14, 8, 0, 0, Math.PI * 2); ctx.fill();
+
+      // Elegant gentle champion smile
+      ctx.strokeStyle = '#b45a65';
+      ctx.lineWidth = 4.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(128, 164, 14, 0.2 * Math.PI, 0.8 * Math.PI);
+      ctx.stroke();
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.encoding = THREE.sRGBEncoding;
+    trainerFaceTexCache.set(color, tex);
+    return tex;
+  }
+
+  function getDangerBadgeTexture() {
+    if (dangerBadgeTexCache.tex) return dangerBadgeTexCache.tex;
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    ctx.beginPath();
+    ctx.arc(64, 64, 54, 0, Math.PI * 2);
+    ctx.fillStyle = '#ff3b5c';
+    ctx.fill();
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    ctx.font = '900 76px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('!', 64, 67);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.encoding = THREE.sRGBEncoding;
+    dangerBadgeTexCache.tex = tex;
+    return tex;
+  }
+
+  function getLockBadgeTexture() {
+    if (lockBadgeTexCache.tex) return lockBadgeTexCache.tex;
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    ctx.beginPath();
+    ctx.arc(64, 64, 54, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffb703';
+    ctx.fill();
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    ctx.font = '900 70px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('✕', 64, 68);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.encoding = THREE.sRGBEncoding;
+    lockBadgeTexCache.tex = tex;
+    return tex;
+  }
+
+  // ==================== SHARED MATERIALS & GEOMETRIES ====================
+  function buildSharedResources() {
+    sharedMats.goldTrim = new THREE.MeshStandardMaterial({
+      color: 0xf4b632,
+      roughness: 0.24,
+      metalness: 0.68,
+    });
+    sharedMats.purpleTrim = new THREE.MeshStandardMaterial({
+      color: 0xc084fc,
+      roughness: 0.26,
+      metalness: 0.58,
+    });
+
+    // Ground Legends-style glowing Role Emblem Pad right under each Pokémon's feet!
+    sharedGeos.battleRing = new THREE.PlaneGeometry(0.95, 0.95);
+
+    sharedGeos.contactShadow = new THREE.PlaneGeometry(0.86, 0.86);
+    sharedMats.contactShadow = new THREE.MeshBasicMaterial({
+      map: createShadowTexture(),
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.68,
+    });
+
+    sharedGeos.hitCylinder = new THREE.CylinderGeometry(0.38, 0.38, 0.84, 10);
+
+    // Classic 3D Staunton materials
+    sharedMats.classicWhite = new THREE.MeshStandardMaterial({
+      color: 0xfff8ec,
+      roughness: 0.22,
+      metalness: 0.08,
+    });
+    sharedMats.classicBlack = new THREE.MeshStandardMaterial({
+      color: 0x2a3147,
+      roughness: 0.26,
+      metalness: 0.22,
+    });
+
+    buildClassicStauntonGeometries();
+  }
+
+  function makeLatheFromPairs(pairs, segs = 24) {
+    return new THREE.LatheGeometry(
+      pairs.map(([x, y]) => new THREE.Vector2(x, y)),
+      segs
+    );
+  }
+
+  function buildClassicStauntonGeometries() {
+    sharedGeos.staunton_p = makeLatheFromPairs([
+      [0.01, 0], [0.33, 0], [0.33, 0.08], [0.27, 0.14], [0.21, 0.24],
+      [0.14, 0.48], [0.19, 0.54], [0.12, 0.58], [0.21, 0.70], [0.20, 0.82],
+      [0.12, 0.90], [0.01, 0.92],
+    ]);
+    sharedGeos.staunton_r = makeLatheFromPairs([
+      [0.01, 0], [0.36, 0], [0.36, 0.09], [0.29, 0.16], [0.24, 0.26],
+      [0.20, 0.72], [0.27, 0.80], [0.27, 0.96], [0.21, 0.96], [0.21, 0.88], [0.01, 0.88],
+    ]);
+    sharedGeos.staunton_b = makeLatheFromPairs([
+      [0.01, 0], [0.35, 0], [0.35, 0.09], [0.28, 0.16], [0.21, 0.28],
+      [0.14, 0.62], [0.21, 0.69], [0.15, 0.75], [0.23, 0.90], [0.19, 1.06],
+      [0.09, 1.15], [0.01, 1.17],
+    ]);
+    sharedGeos.staunton_n_base = makeLatheFromPairs([
+      [0.01, 0], [0.36, 0], [0.36, 0.09], [0.29, 0.16], [0.24, 0.28], [0.20, 0.36], [0.01, 0.36],
+    ]);
+
+    const kShape = new THREE.Shape();
+    kShape.moveTo(-0.16, 0.0);
+    kShape.lineTo(0.18, 0.0);
+    kShape.quadraticCurveTo(0.22, 0.28, 0.14, 0.52);
+    kShape.quadraticCurveTo(0.12, 0.68, 0.04, 0.77);
+    kShape.lineTo(-0.04, 0.68);
+    kShape.quadraticCurveTo(-0.22, 0.58, -0.25, 0.44);
+    kShape.quadraticCurveTo(-0.24, 0.37, -0.15, 0.37);
+    kShape.quadraticCurveTo(-0.05, 0.38, -0.02, 0.30);
+    kShape.quadraticCurveTo(-0.14, 0.18, -0.16, 0.0);
+
+    const kExtrude = new THREE.ExtrudeGeometry(kShape, {
+      depth: 0.16,
+      bevelEnabled: true,
+      bevelThickness: 0.035,
+      bevelSize: 0.03,
+      bevelSegments: 3,
+    });
+    kExtrude.center();
+    sharedGeos.staunton_n_head = kExtrude;
+
+    sharedGeos.staunton_q = makeLatheFromPairs([
+      [0.01, 0], [0.38, 0], [0.38, 0.10], [0.31, 0.18], [0.23, 0.30],
+      [0.15, 0.78], [0.24, 0.86], [0.17, 0.93], [0.27, 1.15], [0.21, 1.19],
+      [0.16, 1.11], [0.01, 1.11],
+    ]);
+    sharedGeos.staunton_k = makeLatheFromPairs([
+      [0.01, 0], [0.40, 0], [0.40, 0.10], [0.33, 0.19], [0.24, 0.32],
+      [0.16, 0.84], [0.26, 0.92], [0.18, 1.00], [0.27, 1.24], [0.20, 1.30],
+      [0.01, 1.30],
+    ]);
+  }
+
+  // ==================== REAL 3D POKÉMON GLB MODEL LOADER ====================
+  function initGLTFLoader() {
+    if (!THREE.GLTFLoader) return;
+    gltfLoader = new THREE.GLTFLoader();
+    if (THREE.DRACOLoader) {
+      const dracoLoader = new THREE.DRACOLoader();
+      dracoLoader.setDecoderPath('js/lib/draco/');
+      gltfLoader.setDRACOLoader(dracoLoader);
+    }
+  }
+
+  function pickIdleClip(animations, key) {
+    const spec = MODEL_SPECS[key];
+    if (!spec || !spec.useIdleAnim) return null;
+    if (!animations || animations.length === 0) return null;
+    const preferredPatterns = [
+      /battlewait01_loop/i,
+      /defaultwait01_loop/i,
+      /aidle/i,
+      /idle/i,
+      /wait/i,
+      /take 01/i,
+    ];
+    for (const pat of preferredPatterns) {
+      const found = animations.find((a) => pat.test(a.name || ''));
+      if (found) return found;
+    }
+    return animations[0];
+  }
+
+  function pickActionClip(animations) {
+    if (!animations || animations.length === 0) return null;
+    const found = animations.find((a) => /fight|attack|impact|jump/i.test(a.name || ''));
+    return found || animations[0];
+  }
+
+  /**
+   * Computes exact world-space Box3 for BOTH regular Meshes and SkinnedMeshes
+   * by evaluating mesh.boneTransform(i, v) on every vertex!
+   * Fixes Three.js r147 Box3.setFromObject() ignoring skeletal skinning & huge root scales.
+   */
+  function computeSkinnedBox3(rootObj) {
+    rootObj.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    const v = new THREE.Vector3();
+
+    rootObj.traverse((obj) => {
+      if (!obj.isMesh || !obj.geometry) return;
+      const pos = obj.geometry.attributes && obj.geometry.attributes.position;
+      if (!pos || pos.count === 0) return;
+
+      if (obj.isSkinnedMesh && obj.skeleton) {
+        obj.skeleton.update();
+        // Stride sampling for ultra-dense meshes keeps load time < 2ms while staying exact
+        const step = pos.count > 6000 ? 3 : 1;
+        for (let i = 0; i < pos.count; i += step) {
+          v.fromBufferAttribute(pos, i);
+          obj.boneTransform(i, v);
+          v.applyMatrix4(obj.matrixWorld);
+          if (Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z)) {
+            box.expandByPoint(v);
+          }
+        }
+      } else {
+        for (let i = 0; i < pos.count; i++) {
+          v.fromBufferAttribute(pos, i);
+          v.applyMatrix4(obj.matrixWorld);
+          if (Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z)) {
+            box.expandByPoint(v);
+          }
+        }
+      }
+    });
+
+    if (box.isEmpty()) {
+      box.setFromObject(rootObj);
+    }
+    return box;
+  }
+
+  function loadPokemonGLB(key) {
+    if (glbCache.has(key) || glbLoading.has(key) || !gltfLoader) return;
+    const spec = MODEL_SPECS[key];
+    if (!spec) return;
+
+    glbLoading.add(key);
+    const url = `assets/models/${key}.glb?${MODEL_VER}`;
+
+    gltfLoader.load(
+      url,
+      (gltf) => {
+        glbLoading.delete(key);
+        const raw = gltf.scene;
+
+        // Normalize materials, shadows & disable frustum culling on SkinnedMeshes (prevents invisible Bulbasaur/Charmander!)
+        raw.traverse((obj) => {
+          if (obj.isMesh) {
+            obj.castShadow = true;
+            obj.receiveShadow = true;
+            obj.frustumCulled = false;
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            for (const m of mats) {
+              if (!m) continue;
+              if (m.map) m.map.encoding = THREE.sRGBEncoding;
+              if (m.emissiveMap) m.emissiveMap.encoding = THREE.sRGBEncoding;
+              if (m.roughness !== undefined && m.roughness < 0.38) m.roughness = 0.52;
+              if (m.metalness !== undefined && m.metalness > 0.25) m.metalness = 0.1;
+              m.needsUpdate = true;
+            }
+          }
+        });
+
+        // Measure exact skinned bounds on a temporary posed clone with pre-rotation applied
+        const probeClone = THREE.SkeletonUtils && THREE.SkeletonUtils.clone
+          ? THREE.SkeletonUtils.clone(raw)
+          : raw.clone(true);
+        const probeOrient = new THREE.Group();
+        probeOrient.rotation.set(spec.preRotX || 0, spec.preRotY || 0, 0);
+        probeOrient.add(probeClone);
+
+        const idleClip = pickIdleClip(gltf.animations, key);
+        if (idleClip) {
+          const probeMixer = new THREE.AnimationMixer(probeClone);
+          probeMixer.clipAction(idleClip).play();
+          probeMixer.update(0.05);
+        }
+
+        const box = computeSkinnedBox3(probeOrient);
+        const size = new THREE.Vector3();
+        const center = new THREE.Vector3();
+        box.getSize(size);
+        box.getCenter(center);
+
+        const safeH = Math.max(size.y, 0.001);
+        const safeXZ = Math.max(size.x, size.z, 0.001);
+        let scale = spec.targetH / safeH;
+        if (safeXZ * scale > spec.maxFoot) {
+          scale = spec.maxFoot / safeXZ;
+        }
+        scale *= spec.scaleBoost || 1.0;
+
+        glbCache.set(key, {
+          scene: raw,
+          animations: gltf.animations || [],
+          scale,
+          offsetX: -center.x * scale,
+          offsetY: -box.min.y * scale,
+          offsetZ: -center.z * scale,
+          floatY: spec.floatY || 0,
+          preRotX: spec.preRotX || 0,
+          preRotY: spec.preRotY || 0,
+        });
+
+        if (lastSnapshot) {
+          upgradePlaceholdersForKey(key);
+        }
+      },
+      undefined,
+      (err) => {
+        glbLoading.delete(key);
+        console.warn(`[Board3D] Failed to load ${url}:`, err);
+      }
+    );
+  }
+
+  function instantiatePokemonModel(key) {
+    const tpl = glbCache.get(key);
+    if (!tpl) return null;
+
+    const cloned = THREE.SkeletonUtils && THREE.SkeletonUtils.clone
+      ? THREE.SkeletonUtils.clone(tpl.scene)
+      : tpl.scene.clone(true);
+
+    cloned.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.frustumCulled = false;
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+
+    const orientGroup = new THREE.Group();
+    orientGroup.rotation.set(tpl.preRotX, tpl.preRotY, 0);
+    orientGroup.add(cloned);
+
+    const normGroup = new THREE.Group();
+    normGroup.scale.setScalar(tpl.scale);
+    normGroup.position.set(tpl.offsetX, tpl.offsetY + tpl.floatY, tpl.offsetZ);
+    normGroup.add(orientGroup);
+
+    const wrapper = new THREE.Group();
+    wrapper.add(normGroup);
+
+    let mixer = null;
+    const idleClip = pickIdleClip(tpl.animations, key);
+    if (idleClip) {
+      mixer = new THREE.AnimationMixer(cloned);
+      const act = mixer.clipAction(idleClip);
+      act.play();
+      mixer.update(Math.random() * 1.8);
+    }
+
+    return {
+      wrapper,
+      cloned,
+      mixer,
+      animations: tpl.animations,
+      floatY: tpl.floatY,
+    };
+  }
+
+  function upgradePlaceholdersForKey(key) {
+    const [color, type] = key.split('_');
+    for (const entry of activePieces.values()) {
+      if (entry.theme === 'pokemon' && entry.isPlaceholder && entry.color === color && entry.type === type) {
+        const inst = instantiatePokemonModel(key);
+        if (!inst) continue;
+        if (entry.modelRoot) entry.group.remove(entry.modelRoot);
+        inst.wrapper.rotation.y = entry.baseYaw;
+        entry.group.add(inst.wrapper);
+        entry.modelRoot = inst.wrapper;
+        entry.mixer = inst.mixer;
+        entry.animations = inst.animations;
+        entry.floatY = inst.floatY;
+        entry.isPlaceholder = false;
+      }
+    }
+  }
+
+  // ==================== CUSTOM 3D CHIBI TRAINERS (ASH & CYNTHIA — BDSP SWITCH STYLE!) ====================
+  function createChibiTrainerModel(color) {
+    const rootGroup = new THREE.Group();
+    const isAsh = color === 'w';
+
+    const skinMat = new THREE.MeshStandardMaterial({ color: isAsh ? 0xffddc2 : 0xffe6d5, roughness: 0.55 });
+    const faceMat = new THREE.MeshStandardMaterial({ map: getTrainerFaceTexture(color), roughness: 0.5 });
+
+    if (isAsh) {
+      // ===== 小智 (ASH KETCHUM — 3D Switch Chibi Trainer) =====
+      const blueJacket = new THREE.MeshStandardMaterial({ color: 0x165cc4, roughness: 0.48 });
+      const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf7f7f7, roughness: 0.45 });
+      const redMat = new THREE.MeshStandardMaterial({ color: 0xd62839, roughness: 0.42 });
+      const packMat = new THREE.MeshStandardMaterial({ color: 0x2a9d5c, roughness: 0.52 });
+      const jeansMat = new THREE.MeshStandardMaterial({ color: 0x223b6b, roughness: 0.62 });
+      const hairMat = new THREE.MeshStandardMaterial({ color: 0x14151c, roughness: 0.52 });
+      const gloveMat = new THREE.MeshStandardMaterial({ color: 0x1a8f4e, roughness: 0.52 });
+
+      // Sneakers & Legs
+      const shoeGeo = new THREE.BoxGeometry(0.14, 0.09, 0.21);
+      const legGeo = new THREE.CylinderGeometry(0.068, 0.064, 0.26, 12);
+      for (const side of [-1, 1]) {
+        const shoe = new THREE.Mesh(shoeGeo, redMat);
+        shoe.position.set(side * 0.10, 0.045, 0.03);
+        shoe.castShadow = true;
+        rootGroup.add(shoe);
+
+        const sole = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.025, 0.22), whiteMat);
+        sole.position.set(side * 0.10, 0.012, 0.03);
+        rootGroup.add(sole);
+
+        const leg = new THREE.Mesh(legGeo, jeansMat);
+        leg.position.set(side * 0.10, 0.20, 0);
+        leg.castShadow = true;
+        rootGroup.add(leg);
+      }
+
+      // Blue & White Trainer Jacket Torso
+      const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.21, 0.34, 16), blueJacket);
+      torso.position.y = 0.47;
+      torso.castShadow = true;
+      rootGroup.add(torso);
+
+      // White shirt stripe & collar
+      const frontStripe = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.32, 0.06), whiteMat);
+      frontStripe.position.set(0, 0.47, 0.165);
+      rootGroup.add(frontStripe);
+
+      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.036, 10, 20), whiteMat);
+      collar.rotation.x = Math.PI / 2;
+      collar.position.y = 0.63;
+      rootGroup.add(collar);
+
+      // Cute Kanto green adventure backpack on Ash's back (clearly visible from player side!)
+      const backpack = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.26, 0.12), packMat);
+      backpack.position.set(0, 0.48, -0.20);
+      backpack.castShadow = true;
+      rootGroup.add(backpack);
+      const packFlap = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.08, 0.13), sharedMats.goldTrim);
+      packFlap.position.set(0, 0.58, -0.20);
+      rootGroup.add(packFlap);
+
+      // Arms (Right arm raised holding a 3D Pokéball!)
+      const armGeo = new THREE.CylinderGeometry(0.052, 0.048, 0.24, 10);
+      const leftArm = new THREE.Mesh(armGeo, blueJacket);
+      leftArm.position.set(-0.23, 0.48, 0.02);
+      leftArm.rotation.z = 0.35;
+      leftArm.castShadow = true;
+      rootGroup.add(leftArm);
+
+      const leftHand = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 10), gloveMat);
+      leftHand.position.set(-0.28, 0.37, 0.03);
+      rootGroup.add(leftHand);
+
+      const rightArm = new THREE.Mesh(armGeo, blueJacket);
+      rightArm.position.set(0.24, 0.54, 0.08);
+      rightArm.rotation.z = -0.68;
+      rightArm.rotation.x = -0.45;
+      rightArm.castShadow = true;
+      rootGroup.add(rightArm);
+
+      // 3D Shiny Pokéball in Ash's right hand!
+      const ballGroup = new THREE.Group();
+      ballGroup.position.set(0.32, 0.56, 0.18);
+      const ballTop = new THREE.Mesh(new THREE.SphereGeometry(0.082, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2), redMat);
+      const ballBot = new THREE.Mesh(new THREE.SphereGeometry(0.082, 16, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), whiteMat);
+      const ballBelt = new THREE.Mesh(new THREE.TorusGeometry(0.080, 0.011, 8, 20), hairMat);
+      ballBelt.rotation.x = Math.PI / 2;
+      const ballBtn = new THREE.Mesh(new THREE.SphereGeometry(0.025, 10, 10), whiteMat);
+      ballBtn.position.z = 0.075;
+      ballGroup.add(ballTop, ballBot, ballBelt, ballBtn);
+      rootGroup.add(ballGroup);
+
+      // Head + Anime Face
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.255, 22, 20), skinMat);
+      head.position.y = 0.87;
+      head.castShadow = true;
+      rootGroup.add(head);
+
+      // Curved front face patch so eyes & cheek Z-marks look crisp
+      const facePatch = new THREE.Mesh(
+        new THREE.SphereGeometry(0.259, 20, 16, -Math.PI * 0.34, Math.PI * 0.68, Math.PI * 0.24, Math.PI * 0.56),
+        faceMat
+      );
+      facePatch.position.y = 0.87;
+      facePatch.rotation.y = Math.PI / 2; // align front to +Z
+      rootGroup.add(facePatch);
+
+      // Spiky black hair tufts around back & sides
+      const hairBack = new THREE.Mesh(
+        new THREE.SphereGeometry(0.268, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.62),
+        hairMat
+      );
+      hairBack.position.set(0, 0.88, -0.02);
+      hairBack.rotation.x = -0.35;
+      rootGroup.add(hairBack);
+
+      const spikeGeo = new THREE.ConeGeometry(0.068, 0.19, 8);
+      const spikePos = [
+        [-0.22, 0.82, 0.11, 0.5, 0, 0.9],
+        [0.22, 0.82, 0.11, 0.5, 0, -0.9],
+        [-0.18, 0.77, -0.14, -0.6, 0, 0.7],
+        [0.18, 0.77, -0.14, -0.6, 0, -0.7],
+        [0, 0.76, -0.22, -1.0, 0, 0],
+      ];
+      for (const [sx, sy, sz, rx, ry, rz] of spikePos) {
+        const sp = new THREE.Mesh(spikeGeo, hairMat);
+        sp.position.set(sx, sy, sz);
+        sp.rotation.set(rx, ry, rz);
+        rootGroup.add(sp);
+      }
+
+      // Iconic Red & White Ash Trainer Cap!
+      const capDome = new THREE.Mesh(
+        new THREE.SphereGeometry(0.278, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.52),
+        redMat
+      );
+      capDome.position.set(0, 0.92, -0.01);
+      capDome.rotation.x = -0.14;
+      capDome.castShadow = true;
+      rootGroup.add(capDome);
+
+      const capWhiteFront = new THREE.Mesh(
+        new THREE.SphereGeometry(0.281, 16, 12, Math.PI * 0.25, Math.PI * 0.5, 0.15, Math.PI * 0.36),
+        whiteMat
+      );
+      capWhiteFront.position.set(0, 0.92, -0.01);
+      capWhiteFront.rotation.x = -0.14;
+      rootGroup.add(capWhiteFront);
+
+      // Curved red cap visor facing +Z
+      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.28, 0.032, 20, 1, false, -Math.PI * 0.34, Math.PI * 0.68), redMat);
+      brim.position.set(0, 0.95, 0.14);
+      brim.rotation.x = 0.15;
+      brim.castShadow = true;
+      rootGroup.add(brim);
+
+      // Subtle Golden King Crown Halo floating gently above Ash's cap!
+      const crown = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.022, 10, 24), sharedMats.goldTrim);
+      crown.rotation.x = Math.PI / 2;
+      crown.position.y = 1.28;
+      rootGroup.add(crown);
+    } else {
+      // ===== 竹兰 (CYNTHIA — 3D Sinnoh Champion Chibi Trainer) =====
+      const blackCoat = new THREE.MeshStandardMaterial({ color: 0x181522, roughness: 0.45, metalness: 0.12 });
+      const furMat = new THREE.MeshStandardMaterial({ color: 0xcbd0de, roughness: 0.85 });
+      const blondeMat = new THREE.MeshStandardMaterial({ color: 0xefc24a, roughness: 0.42, metalness: 0.06 });
+      const goldMat = new THREE.MeshStandardMaterial({ color: 0xf4b626, roughness: 0.26, metalness: 0.62 });
+
+      // Sleek black champion flared coat + boots
+      const coatSkirt = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.28, 0.56, 20), blackCoat);
+      coatSkirt.position.y = 0.30;
+      coatSkirt.castShadow = true;
+      rootGroup.add(coatSkirt);
+
+      // Plush fluffy silver-grey fur hem & collar (Cynthia's signature!)
+      const furHem = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.045, 10, 24), furMat);
+      furHem.rotation.x = Math.PI / 2;
+      furHem.position.y = 0.05;
+      rootGroup.add(furHem);
+
+      const furCollar = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.052, 12, 24), furMat);
+      furCollar.rotation.x = Math.PI / 2;
+      furCollar.position.y = 0.61;
+      rootGroup.add(furCollar);
+
+      // Golden chest diamond clasp
+      const brooch = new THREE.Mesh(new THREE.OctahedronGeometry(0.055, 0), goldMat);
+      brooch.position.set(0, 0.52, 0.17);
+      brooch.scale.set(0.8, 1.3, 0.5);
+      rootGroup.add(brooch);
+
+      // Arms with fluffy fur cuffs
+      const armGeo = new THREE.CylinderGeometry(0.05, 0.056, 0.26, 10);
+      for (const side of [-1, 1]) {
+        const arm = new THREE.Mesh(armGeo, blackCoat);
+        arm.position.set(side * 0.21, 0.48, 0.03);
+        arm.rotation.z = -side * 0.32;
+        arm.castShadow = true;
+        rootGroup.add(arm);
+
+        const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.028, 8, 16), furMat);
+        cuff.rotation.x = Math.PI / 2;
+        cuff.position.set(side * 0.25, 0.37, 0.04);
+        rootGroup.add(cuff);
+      }
+
+      // Head + Elegant Anime Face
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.245, 22, 20), skinMat);
+      head.position.y = 0.86;
+      head.castShadow = true;
+      rootGroup.add(head);
+
+      const facePatch = new THREE.Mesh(
+        new THREE.SphereGeometry(0.249, 20, 16, -Math.PI * 0.34, Math.PI * 0.68, Math.PI * 0.24, Math.PI * 0.56),
+        faceMat
+      );
+      facePatch.position.y = 0.86;
+      facePatch.rotation.y = Math.PI / 2;
+      rootGroup.add(facePatch);
+
+      // Flowing Golden Blonde Hair Dome + Long Champion Hair Cape!
+      const hairTop = new THREE.Mesh(
+        new THREE.SphereGeometry(0.265, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.58),
+        blondeMat
+      );
+      hairTop.position.set(0, 0.88, -0.02);
+      hairTop.rotation.x = -0.22;
+      hairTop.castShadow = true;
+      rootGroup.add(hairTop);
+
+      const hairCape = new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.31, 0.72, 16, 1, false, Math.PI * 0.65, Math.PI * 0.70), blondeMat);
+      hairCape.position.set(0, 0.54, -0.05);
+      hairCape.castShadow = true;
+      rootGroup.add(hairCape);
+
+      // Signature sweeping left bang covering one eye + twin side locks
+      const sweepBang = new THREE.Mesh(new THREE.ConeGeometry(0.10, 0.30, 10), blondeMat);
+      sweepBang.position.set(-0.10, 0.90, 0.21);
+      sweepBang.rotation.set(0.18, 0, -0.45);
+      rootGroup.add(sweepBang);
+
+      for (const side of [-1, 1]) {
+        const sideLock = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.032, 0.44, 10), blondeMat);
+        sideLock.position.set(side * 0.22, 0.68, 0.10);
+        sideLock.rotation.z = side * 0.08;
+        rootGroup.add(sideLock);
+
+        // Cynthia's iconic black hairpins with yellow teardrop jewels!
+        const pinBase = new THREE.Mesh(new THREE.SphereGeometry(0.072, 12, 12), blackCoat);
+        pinBase.scale.set(0.65, 1.15, 0.95);
+        pinBase.position.set(side * 0.26, 0.94, 0.02);
+        rootGroup.add(pinBase);
+
+        const pinJewel = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 10), goldMat);
+        pinJewel.scale.set(0.7, 1.3, 0.7);
+        pinJewel.position.set(side * 0.285, 0.94, 0.05);
+        rootGroup.add(pinJewel);
+      }
+
+      // Royal Champion Crown Halo floating above Cynthia!
+      const crown = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.022, 10, 24), sharedMats.purpleTrim);
+      crown.rotation.x = Math.PI / 2;
+      crown.position.y = 1.24;
+      rootGroup.add(crown);
+    }
+
+    return rootGroup;
+  }
+
+  // ==================== BOARD DIORAMA CONSTRUCTION (FIRE EMBLEM 3D TACTICAL GRID!) ====================
+  function createTileBorderGeometry(size, thickness) {
+    // Hollow glowing 3D rectangular frame lying on XZ plane
+    const outer = new THREE.Shape();
+    const h = size / 2;
+    outer.moveTo(-h, -h);
+    outer.lineTo(h, -h);
+    outer.lineTo(h, h);
+    outer.lineTo(-h, h);
+    outer.closePath();
+
+    const inner = new THREE.Path();
+    const ih = h - thickness;
+    inner.moveTo(-ih, -ih);
+    inner.lineTo(-ih, ih);
+    inner.lineTo(ih, ih);
+    inner.lineTo(ih, -ih);
+    inner.closePath();
+    outer.holes.push(inner);
+
+    const geo = new THREE.ShapeGeometry(outer);
+    geo.rotateX(-Math.PI / 2);
+    return geo;
+  }
+
+  function buildFireEmblemCursor() {
+    feCursorGroup = new THREE.Group();
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xffe066,
+      emissive: 0xffb703,
+      emissiveIntensity: 0.72,
+      roughness: 0.2,
+      metalness: 0.35,
+    });
+
+    // 4 Iconic Fire Emblem 3D L-shaped glowing corner brackets!
+    const armLen = 0.25;
+    const armThick = 0.055;
+    const armH = 0.055;
+    const offset = 0.455;
+    const corners = [
+      [-1, -1], [1, -1],
+      [-1,  1], [1,  1],
+    ];
+
+    for (const [sx, sz] of corners) {
+      const cGroup = new THREE.Group();
+      const barX = new THREE.Mesh(new THREE.BoxGeometry(armLen, armH, armThick), mat);
+      barX.position.set(sx * (offset - armLen / 2), 0, sz * (offset - armThick / 2));
+      const barZ = new THREE.Mesh(new THREE.BoxGeometry(armThick, armH, armLen), mat);
+      barZ.position.set(sx * (offset - armThick / 2), 0, sz * (offset - armLen / 2));
+      cGroup.add(barX, barZ);
+      feCursorGroup.add(cGroup);
+    }
+
+    feCursorGroup.visible = false;
+    boardRoot.add(feCursorGroup);
+  }
+
+  function buildBoardDiorama() {
+    boardRoot = new THREE.Group();
+    scene.add(boardRoot);
+
+    const rimTex = createArenaRimTexture();
+    const rimMat = new THREE.MeshStandardMaterial({
+      map: rimTex,
+      roughness: 0.46,
+      metalness: 0.06,
+    });
+    const darkBaseMat = new THREE.MeshStandardMaterial({
+      color: 0x5c3a1d,
+      roughness: 0.62,
+      metalness: 0.05,
+    });
+    const groutMat = new THREE.MeshStandardMaterial({
+      color: 0x3b2c1e,
+      roughness: 0.85,
+      metalness: 0.04,
+    });
+    worldRefs.rimMat = rimMat;
+    worldRefs.darkBaseMat = darkBaseMat;
+    worldRefs.groutMat = groutMat;
+
+    // Soft ambient drop shadow beneath the floating tactical arena island
+    const boardDropShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(11.6, 11.6),
+      new THREE.MeshBasicMaterial({
+        map: createShadowTexture(),
+        transparent: true,
+        depthWrite: false,
+        opacity: 0.54,
+      })
+    );
+    boardDropShadow.rotation.x = -Math.PI / 2;
+    boardDropShadow.position.y = -0.44;
+    boardRoot.add(boardDropShadow);
+
+    // Lower terraced arena plinth
+    const basePlinth = new THREE.Mesh(new THREE.BoxGeometry(9.48, 0.28, 9.48), darkBaseMat);
+    basePlinth.position.y = -0.26;
+    basePlinth.receiveShadow = true;
+    boardRoot.add(basePlinth);
+
+    // Carved outer battlefield terrace rim (top at y = 0.08, recessed nicely below the raised 3D tiles at y = 0.18!)
+    const mainFrame = new THREE.Mesh(new THREE.BoxGeometry(9.14, 0.22, 9.14), rimMat);
+    mainFrame.position.y = -0.03;
+    mainFrame.receiveShadow = true;
+    mainFrame.castShadow = true;
+    boardRoot.add(mainFrame);
+
+    // Deep dark tactical channel bed underneath the 64 individual 3D blocks so every tile gap reads crisply!
+    const gridBed = new THREE.Mesh(new THREE.BoxGeometry(8.16, 0.12, 8.16), groutMat);
+    gridBed.position.y = 0.03;
+    gridBed.receiveShadow = true;
+    boardRoot.add(gridBed);
+
+    // 4 Corner Pokéball Gold Studs
+    const studCoords = [[-4.26, -4.26], [4.26, -4.26], [-4.26, 4.26], [4.26, 4.26]];
+    const studRimGeo = new THREE.CylinderGeometry(0.20, 0.22, 0.06, 20);
+    const studRedMat = new THREE.MeshStandardMaterial({ color: 0xef476f, roughness: 0.25, metalness: 0.15 });
+    const studWhiteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25, metalness: 0.1 });
+    const studHalfGeo = new THREE.CylinderGeometry(0.145, 0.145, 0.065, 16, 1, false, 0, Math.PI);
+
+    for (const [sx, sz] of studCoords) {
+      const stud = new THREE.Group();
+      stud.position.set(sx, 0.10, sz);
+      stud.add(new THREE.Mesh(studRimGeo, sharedMats.goldTrim));
+      const redHalf = new THREE.Mesh(studHalfGeo, studRedMat);
+      redHalf.position.y = 0.008;
+      redHalf.rotation.y = Math.PI / 2;
+      stud.add(redHalf);
+      const whiteHalf = new THREE.Mesh(studHalfGeo, studWhiteMat);
+      whiteHalf.position.y = 0.008;
+      whiteHalf.rotation.y = -Math.PI / 2;
+      stud.add(whiteHalf);
+      const dot = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.075, 12), studWhiteMat);
+      dot.position.y = 0.008;
+      stud.add(dot);
+      boardRoot.add(stud);
+    }
+
+    // Crisp Coordinate Rim Strips (a-h front, 8-1 left; flips automatically when playing Black!)
+    fileStripMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(8.0, 0.44),
+      new THREE.MeshBasicMaterial({
+        map: createCoordStripTexture(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'], false),
+        transparent: true,
+        depthWrite: false,
+      })
+    );
+    fileStripMesh.rotation.x = -Math.PI / 2;
+    fileStripMesh.position.set(0, 0.092, 4.30);
+    boardRoot.add(fileStripMesh);
+
+    rankStripMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.44, 8.0),
+      new THREE.MeshBasicMaterial({
+        map: createCoordStripTexture(['8', '7', '6', '5', '4', '3', '2', '1'], true),
+        transparent: true,
+        depthWrite: false,
+      })
+    );
+    rankStripMesh.rotation.x = -Math.PI / 2;
+    rankStripMesh.position.set(-4.30, 0.092, 0);
+    boardRoot.add(rankStripMesh);
+
+    // 64 Individual Sculpted 3D Fire-Emblem Tactical Terrain Blocks!
+    const lightTopMat = new THREE.MeshStandardMaterial({
+      map: createTileTexture(true),
+      roughness: 0.58,
+      metalness: 0.04,
+    });
+    const darkTopMat = new THREE.MeshStandardMaterial({
+      map: createTileTexture(false),
+      roughness: 0.64,
+      metalness: 0.04,
+    });
+    const lightSideMat = new THREE.MeshStandardMaterial({
+      color: 0xd9c39a,
+      roughness: 0.72,
+      metalness: 0.04,
+    });
+    const darkSideMat = new THREE.MeshStandardMaterial({
+      color: 0x5c4732, // rich meadow turf soil edge!
+      roughness: 0.78,
+      metalness: 0.03,
+    });
+    worldRefs.lightTopMat = lightTopMat;
+    worldRefs.darkTopMat = darkTopMat;
+    worldRefs.lightSideMat = lightSideMat;
+    worldRefs.darkSideMat = darkSideMat;
+
+    // Two-tier beveled 3D block: wider lower stone/soil body + slightly inset chamfered top cap!
+    const baseBlockGeo = new THREE.BoxGeometry(0.938, 0.14, 0.938);
+    const capBlockGeo = new THREE.BoxGeometry(0.896, 0.06, 0.896);
+    const overlayGeo = new THREE.PlaneGeometry(0.89, 0.89);
+    const borderGeo = createTileBorderGeometry(0.92, 0.055);
+    const tacticalOverlayTex = createTacticalTileOverlayTexture();
+
+    tileEntries = [];
+    for (let r = 0; r < 8; r++) {
+      const rowEntries = [];
+      for (let c = 0; c < 8; c++) {
+        const isLight = (r + c) % 2 === 0;
+        const pos = rcToWorld(r, c);
+
+        const tileGroup = new THREE.Group();
+        tileGroup.position.set(pos.x, 0, pos.z);
+
+        // Lower stone/soil block (y: 0.01 .. 0.15)
+        const baseMesh = new THREE.Mesh(baseBlockGeo, isLight ? lightSideMat : darkSideMat);
+        baseMesh.position.y = 0.08;
+        baseMesh.receiveShadow = true;
+        baseMesh.castShadow = true;
+        tileGroup.add(baseMesh);
+
+        // Top beveled sandstone/grass cap (y: 0.12 .. 0.18 = tileBaseTopY!)
+        const capMesh = new THREE.Mesh(capBlockGeo, isLight ? lightTopMat : darkTopMat);
+        capMesh.position.y = 0.15;
+        capMesh.receiveShadow = true;
+        tileGroup.add(capMesh);
+
+        // Fire Emblem Luminous Tactical Grid Plate
+        const ovMat = new THREE.MeshBasicMaterial({
+          map: tacticalOverlayTex,
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+        });
+        const ovMesh = new THREE.Mesh(overlayGeo, ovMat);
+        ovMesh.rotation.x = -Math.PI / 2;
+        ovMesh.position.y = tileBaseTopY + 0.006;
+        ovMesh.visible = false;
+        tileGroup.add(ovMesh);
+
+        // Raised glowing 3D Tactical Border Frame around this individual tile
+        const borderMat = new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.92,
+          depthWrite: false,
+        });
+        const borderMesh = new THREE.Mesh(borderGeo, borderMat);
+        borderMesh.position.y = tileBaseTopY + 0.012;
+        borderMesh.visible = false;
+        tileGroup.add(borderMesh);
+
+        boardRoot.add(tileGroup);
+        rowEntries.push({
+          group: tileGroup,
+          overlay: ovMesh,
+          borderMesh,
+          curY: 0,
+          targetY: 0,
+          velY: 0,
+          pulse: false,
+          baseOpacity: 0,
+          isLegal: false,
+          isSelected: false,
+        });
+      }
+      tileEntries.push(rowEntries);
+    }
+
+    buildFireEmblemCursor();
+
+    // Hover ring when dragging a Pokémon over a legal square
+    hoverRingMesh = new THREE.Mesh(
+      new THREE.RingGeometry(0.37, 0.47, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0x34d399,
+        transparent: true,
+        opacity: 0.92,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    hoverRingMesh.rotation.x = -Math.PI / 2;
+    hoverRingMesh.position.y = tileBaseTopY + 0.03;
+    hoverRingMesh.visible = false;
+    boardRoot.add(hoverRingMesh);
+
+    // Ambient motes now managed by ChessWorld3D (weather system)
+    ambientMotes = null;
+
+    piecesGroup = new THREE.Group();
+    indicatorsGroup = new THREE.Group();
+    lastMoveTrailGroup = new THREE.Group();
+    arrowsGroup = new THREE.Group();
+    hoverPathGroup = new THREE.Group();
+    fxGroup = new THREE.Group();
+    dustGroup = new THREE.Group();
+    boardRoot.add(indicatorsGroup);
+    boardRoot.add(lastMoveTrailGroup);
+    boardRoot.add(hoverPathGroup);
+    boardRoot.add(piecesGroup);
+    boardRoot.add(arrowsGroup);
+    boardRoot.add(fxGroup);
+    boardRoot.add(dustGroup);
+  }
+
+  // ==================== PIECE ENTITY FACTORY ====================
+  function createPokemonBattleEntity(color, type) {
+    const rootGroup = new THREE.Group();
+    const key = `${color}_${type}`;
+
+    // 1. Clean High-Transparency Luminous Crystal Chess Emblem directly on the tile (NO muddy shadow!)
+    const emblemMesh = new THREE.Mesh(sharedGeos.battleRing, getBattleRolePadMaterial(color, type));
+    emblemMesh.rotation.x = -Math.PI / 2;
+    emblemMesh.position.set(0, 0.016, 0.0);
+    rootGroup.add(emblemMesh);
+
+    // 2. Soft natural contact shadow directly beneath the Pokémon's feet
+    const cShadow = new THREE.Mesh(sharedGeos.contactShadow, sharedMats.contactShadow);
+    cShadow.rotation.x = -Math.PI / 2;
+    cShadow.position.set(0, 0.012, -0.02);
+    cShadow.scale.setScalar(0.66);
+    rootGroup.add(cShadow);
+
+    // 3. Full 3D Character Model standing directly ON TOP of the luminous chess emblem!
+    // Facing direction adapts cleanly whether player is White (Ash bottom) or Black (Cynthia bottom)!
+    const isPlayerBottom = isFlipped ? (color === 'b') : (color === 'w');
+    const baseYaw = isPlayerBottom ? Math.PI * 0.90 : -0.10;
+
+    let modelRoot = null;
+    let mixer = null;
+    let animations = [];
+    let floatY = 0;
+    let isPlaceholder = false;
+
+    if (type === 'k') {
+      // Sculpted 3D Nintendo-Chibi Ash or Cynthia
+      modelRoot = createChibiTrainerModel(color);
+      modelRoot.rotation.y = baseYaw;
+      rootGroup.add(modelRoot);
+    } else if (glbCache.has(key)) {
+      // Real Switch 3D Pokémon GLB model!
+      const inst = instantiatePokemonModel(key);
+      modelRoot = inst.wrapper;
+      modelRoot.rotation.y = baseYaw;
+      mixer = inst.mixer;
+      animations = inst.animations;
+      floatY = inst.floatY;
+      rootGroup.add(modelRoot);
+    } else {
+      // Tiny glowing Pokéball loading placeholder for the fraction of a second while GLB decodes
+      loadPokemonGLB(key);
+      isPlaceholder = true;
+      const ph = new THREE.Group();
+      const top = new THREE.Mesh(
+        new THREE.SphereGeometry(0.24, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+        new THREE.MeshStandardMaterial({ color: color === 'w' ? 0xef476f : 0x7b2cbf, roughness: 0.3 })
+      );
+      const bot = new THREE.Mesh(
+        new THREE.SphereGeometry(0.24, 16, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2),
+        new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3 })
+      );
+      ph.add(top, bot);
+      ph.position.y = 0.25;
+      modelRoot = ph;
+      rootGroup.add(modelRoot);
+    }
+
+    // Forgiving invisible cylinder collider for effortless 5-year-old touch picking
+    const hitMesh = new THREE.Mesh(
+      sharedGeos.hitCylinder,
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    hitMesh.position.y = 0.42;
+    rootGroup.add(hitMesh);
+
+    return { group: rootGroup, modelRoot, hitMesh, mixer, animations, floatY, isPlaceholder, baseYaw };
+  }
+
+  function createClassicPieceMesh(color, type) {
+    const rootGroup = new THREE.Group();
+    const mat = color === 'w' ? sharedMats.classicWhite : sharedMats.classicBlack;
+    const trimMat = color === 'w' ? sharedMats.goldTrim : sharedMats.purpleTrim;
+
+    const cShadow = new THREE.Mesh(sharedGeos.contactShadow, sharedMats.contactShadow);
+    cShadow.rotation.x = -Math.PI / 2;
+    cShadow.position.y = 0.01;
+    rootGroup.add(cShadow);
+
+    const baseRing = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.024, 10, 28), trimMat);
+    baseRing.rotation.x = Math.PI / 2;
+    baseRing.position.y = 0.04;
+    rootGroup.add(baseRing);
+
+    const modelRoot = new THREE.Group();
+    rootGroup.add(modelRoot);
+
+    if (type === 'p') {
+      const m = new THREE.Mesh(sharedGeos.staunton_p, mat);
+      m.castShadow = true; m.receiveShadow = true;
+      modelRoot.add(m);
+    } else if (type === 'r') {
+      const m = new THREE.Mesh(sharedGeos.staunton_r, mat);
+      m.castShadow = true; m.receiveShadow = true;
+      modelRoot.add(m);
+      const merlonGeo = new THREE.BoxGeometry(0.11, 0.13, 0.10);
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2;
+        const merlon = new THREE.Mesh(merlonGeo, mat);
+        merlon.position.set(Math.cos(ang) * 0.21, 1.01, Math.sin(ang) * 0.21);
+        merlon.rotation.y = -ang;
+        merlon.castShadow = true;
+        modelRoot.add(merlon);
+      }
+    } else if (type === 'b') {
+      const m = new THREE.Mesh(sharedGeos.staunton_b, mat);
+      m.castShadow = true; m.receiveShadow = true;
+      modelRoot.add(m);
+      const finial = new THREE.Mesh(new THREE.SphereGeometry(0.075, 14, 14), trimMat);
+      finial.position.y = 1.22;
+      finial.castShadow = true;
+      modelRoot.add(finial);
+    } else if (type === 'n') {
+      const base = new THREE.Mesh(sharedGeos.staunton_n_base, mat);
+      base.castShadow = true; base.receiveShadow = true;
+      modelRoot.add(base);
+      const head = new THREE.Mesh(sharedGeos.staunton_n_head, mat);
+      head.position.y = 0.72;
+      const isPlayerBottom = isFlipped ? (color === 'b') : (color === 'w');
+      head.rotation.y = isPlayerBottom ? -Math.PI / 2 : Math.PI / 2;
+      head.castShadow = true; head.receiveShadow = true;
+      modelRoot.add(head);
+    } else if (type === 'q') {
+      const m = new THREE.Mesh(sharedGeos.staunton_q, mat);
+      m.castShadow = true; m.receiveShadow = true;
+      modelRoot.add(m);
+      const pearlGeo = new THREE.SphereGeometry(0.052, 12, 12);
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2;
+        const p = new THREE.Mesh(pearlGeo, trimMat);
+        p.position.set(Math.cos(ang) * 0.23, 1.21, Math.sin(ang) * 0.23);
+        p.castShadow = true;
+        modelRoot.add(p);
+      }
+      const crownOrb = new THREE.Mesh(new THREE.SphereGeometry(0.085, 14, 14), trimMat);
+      crownOrb.position.y = 1.27;
+      crownOrb.castShadow = true;
+      modelRoot.add(crownOrb);
+    } else if (type === 'k') {
+      const m = new THREE.Mesh(sharedGeos.staunton_k, mat);
+      m.castShadow = true; m.receiveShadow = true;
+      modelRoot.add(m);
+      const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.28, 0.08), trimMat);
+      crossV.position.y = 1.44; crossV.castShadow = true;
+      modelRoot.add(crossV);
+      const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.075, 0.08), trimMat);
+      crossH.position.y = 1.49; crossH.castShadow = true;
+      modelRoot.add(crossH);
+    }
+
+    const hitMesh = new THREE.Mesh(
+      sharedGeos.hitCylinder,
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    hitMesh.position.y = 0.42;
+    rootGroup.add(hitMesh);
+
+    return { group: rootGroup, modelRoot, hitMesh, mixer: null, animations: [], floatY: 0, isPlaceholder: false, baseYaw: 0 };
+  }
+
+  function createPieceEntry(color, type, theme, r, c) {
+    const built = theme === 'classic'
+      ? createClassicPieceMesh(color, type)
+      : createPokemonBattleEntity(color, type);
+
+    const pos = rcToWorld(r, c);
+    built.group.position.set(pos.x, tileBaseTopY, pos.z);
+    built.hitMesh.userData = { sq: { r, c }, color, type };
+
+    return {
+      group: built.group,
+      modelRoot: built.modelRoot,
+      hitMesh: built.hitMesh,
+      mixer: built.mixer,
+      animations: built.animations,
+      floatY: built.floatY,
+      isPlaceholder: built.isPlaceholder,
+      baseYaw: built.baseYaw,
+      currentYaw: built.baseYaw,
+      color,
+      type,
+      theme,
+      r,
+      c,
+      phase: (r * 7 + c * 11) * 0.45,
+      anim: null,
+      wobbleEnd: 0,
+      dangerSprite: null,
+    };
+  }
+
+  // ==================== INDICATORS, ARROWS & 3D SKILL FX ====================
+  function clearGroup(group) {
+    while (group.children.length > 0) group.remove(group.children[0]);
+  }
+
+  function rebuildIndicators(snap) {
+    clearGroup(indicatorsGroup);
+    pulsingItems = [];
+    selectedHaloGroup = null;
+
+    // 1. Selected Pokémon spinning golden energy halo
+    if (snap.selectedSq) {
+      const pos = rcToWorld(snap.selectedSq.r, snap.selectedSq.c);
+      selectedHaloGroup = new THREE.Group();
+      selectedHaloGroup.position.set(pos.x, tileBaseTopY + 0.03, pos.z);
+
+      const outerHalo = new THREE.Mesh(
+        new THREE.TorusGeometry(0.46, 0.034, 10, 36),
+        new THREE.MeshBasicMaterial({ color: 0xffb703, transparent: true, opacity: 0.94 })
+      );
+      outerHalo.rotation.x = Math.PI / 2;
+      selectedHaloGroup.add(outerHalo);
+
+      const innerHalo = new THREE.Mesh(
+        new THREE.RingGeometry(0.32, 0.38, 6),
+        new THREE.MeshBasicMaterial({
+          color: 0xfff3b0,
+          transparent: true,
+          opacity: 0.85,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      innerHalo.rotation.x = -Math.PI / 2;
+      innerHalo.position.y = 0.01;
+      selectedHaloGroup.add(innerHalo);
+
+      indicatorsGroup.add(selectedHaloGroup);
+    }
+
+    // 2. Legal empty squares -> crisp Fire Emblem glowing floating tactical crystals + floor beacons
+    const orbGeo = new THREE.OctahedronGeometry(0.135, 0);
+    const orbGlowGeo = new THREE.RingGeometry(0.17, 0.25, 24);
+    const orbMat = new THREE.MeshStandardMaterial({
+      color: 0x0ea5e9,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.65,
+      roughness: 0.16,
+    });
+    const orbRingMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+
+    for (const key of snap.legalEmptySet) {
+      const [r, c] = key.split(',').map(Number);
+      const pos = rcToWorld(r, c);
+
+      const orb = new THREE.Mesh(orbGeo, orbMat);
+      orb.position.set(pos.x, tileBaseTopY + 0.22, pos.z);
+      orb.castShadow = true;
+      indicatorsGroup.add(orb);
+      pulsingItems.push({ mesh: orb, kind: 'orb', baseY: tileBaseTopY + 0.22, phase: (r + c) * 0.6, baseScale: 1 });
+
+      const ring = new THREE.Mesh(orbGlowGeo, orbRingMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(pos.x, tileBaseTopY + 0.025, pos.z);
+      indicatorsGroup.add(ring);
+    }
+
+    // 3. Legal capture squares -> vivid pulsing crimson target rings
+    const capRingGeo = new THREE.TorusGeometry(0.46, 0.048, 12, 32);
+    const capRingMat = new THREE.MeshBasicMaterial({
+      color: 0xff3b5c,
+      transparent: true,
+      opacity: 0.94,
+    });
+    for (const key of snap.legalCapSet) {
+      const [r, c] = key.split(',').map(Number);
+      const pos = rcToWorld(r, c);
+      const ring = new THREE.Mesh(capRingGeo, capRingMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.set(pos.x, tileBaseTopY + 0.06, pos.z);
+      indicatorsGroup.add(ring);
+      pulsingItems.push({ mesh: ring, kind: 'capRing', baseY: tileBaseTopY + 0.06, phase: (r + c) * 0.7, baseScale: 1 });
+    }
+
+    // 4. Checkmate / Check marks
+    for (const mk of snap.overlayMarks || []) {
+      const pos = rcToWorld(mk.r, mk.c);
+      if (mk.type === 'lock') {
+        const sp = new THREE.Sprite(
+          new THREE.SpriteMaterial({
+            map: getLockBadgeTexture(),
+            transparent: true,
+            depthTest: false,
+          })
+        );
+        sp.position.set(pos.x, tileBaseTopY + 0.42, pos.z);
+        sp.scale.set(0.56, 0.56, 1);
+        sp.renderOrder = 20;
+        indicatorsGroup.add(sp);
+        pulsingItems.push({ mesh: sp, kind: 'badge', baseY: tileBaseTopY + 0.42, phase: mk.r + mk.c, baseScale: 0.56 });
+      } else if (mk.type === 'check') {
+        const checkRing = new THREE.Mesh(
+          new THREE.TorusGeometry(0.48, 0.052, 12, 32),
+          new THREE.MeshBasicMaterial({ color: 0xff2a55, transparent: true, opacity: 0.95 })
+        );
+        checkRing.rotation.x = Math.PI / 2;
+        checkRing.position.set(pos.x, tileBaseTopY + 0.08, pos.z);
+        indicatorsGroup.add(checkRing);
+        pulsingItems.push({ mesh: checkRing, kind: 'capRing', baseY: tileBaseTopY + 0.08, phase: 0, baseScale: 1 });
+      }
+    }
+  }
+
+  /**
+   * Renders a super clear, persistent 3D luminous trajectory arc from lastMove.from -> lastMove.to
+   * so a 5-year-old ALWAYS sees exactly which square the opponent came from and where she landed!
+   */
+  function rebuildLastMoveTrail(lastMove) {
+    clearGroup(lastMoveTrailGroup);
+    if (!lastMove || !lastMove.from || !lastMove.to) return;
+
+    const p1 = rcToWorld(lastMove.from.r, lastMove.from.c);
+    const p2 = rcToWorld(lastMove.to.r, lastMove.to.c);
+    const isOpp = !!lastMove.isOpponent;
+    const colorHex = isOpp ? 0xff4d8d : 0xffb703;
+    const ringHex = isOpp ? 0xff85b3 : 0xffe066;
+
+    // 1. Glowing departure beacon ring on the vacated FROM square!
+    const depRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.20, 0.31, 28),
+      new THREE.MeshBasicMaterial({
+        color: ringHex,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    depRing.rotation.x = -Math.PI / 2;
+    depRing.position.set(p1.x, tileBaseTopY + 0.03, p1.z);
+    lastMoveTrailGroup.add(depRing);
+
+    const depDot = new THREE.Mesh(
+      new THREE.CircleGeometry(0.11, 20),
+      new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+      })
+    );
+    depDot.rotation.x = -Math.PI / 2;
+    depDot.position.set(p1.x, tileBaseTopY + 0.032, p1.z);
+    lastMoveTrailGroup.add(depDot);
+
+    // 2. Smooth glowing arched trajectory beads + slim light trail from FROM -> TO!
+    const start = new THREE.Vector3(p1.x, tileBaseTopY + 0.14, p1.z);
+    const end = new THREE.Vector3(p2.x, tileBaseTopY + 0.18, p2.z);
+    const dist = start.distanceTo(end);
+    if (dist < 0.05) return;
+
+    const mid = new THREE.Vector3(
+      (start.x + end.x) * 0.5,
+      tileBaseTopY + 0.34 + Math.min(0.55, dist * 0.12),
+      (start.z + end.z) * 0.5
+    );
+    const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
+
+    const trailMat = new THREE.MeshStandardMaterial({
+      color: colorHex,
+      emissive: colorHex,
+      emissiveIntensity: 0.62,
+      roughness: 0.25,
+      transparent: true,
+      opacity: isOpp ? 0.86 : 0.65,
+    });
+
+    // Translucent ribbon shaft stopping neatly before the target piece
+    const shaftPts = curve.getPoints(22).slice(0, 19);
+    if (shaftPts.length >= 2) {
+      const shaftCurve = new THREE.CatmullRomCurve3(shaftPts);
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(shaftCurve, 20, isOpp ? 0.048 : 0.036, 8, false), trailMat);
+      lastMoveTrailGroup.add(tube);
+    }
+
+    // Glowing floating beads along the arc (makes motion direction unmistakable!)
+    const beadCount = Math.max(3, Math.min(8, Math.round(dist * 1.8)));
+    for (let i = 1; i < beadCount; i++) {
+      const pt = curve.getPoint((i / beadCount) * 0.85);
+      const bead = new THREE.Mesh(new THREE.SphereGeometry(isOpp ? 0.068 : 0.052, 10, 10), trailMat);
+      bead.position.copy(pt);
+      lastMoveTrailGroup.add(bead);
+    }
+
+    // Crisp directional arrowhead pointing right into the TO square!
+    const tipPt = curve.getPoint(0.86);
+    const tangent = curve.getTangent(0.86).normalize();
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(isOpp ? 0.145 : 0.12, isOpp ? 0.30 : 0.24, 12), trailMat);
+    cone.position.copy(tipPt);
+    cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tangent);
+    lastMoveTrailGroup.add(cone);
+  }
+
+  function rebuildArrows(arrows) {
+    clearGroup(arrowsGroup);
+    if (!arrows || arrows.length === 0) return;
+
+    for (const ar of arrows) {
+      const p1 = rcToWorld(ar.from.r, ar.from.c);
+      const p2 = rcToWorld(ar.to.r, ar.to.c);
+      const colorHex = ar.color === '#ff4d6d' ? 0xff4d6d : ar.color === '#3b9ae1' ? 0x3b9ae1 : 0xffb703;
+
+      const start = new THREE.Vector3(p1.x, tileBaseTopY + 0.25, p1.z);
+      const end = new THREE.Vector3(p2.x, tileBaseTopY + 0.28, p2.z);
+      const dist = start.distanceTo(end);
+      const mid = new THREE.Vector3(
+        (start.x + end.x) * 0.5,
+        tileBaseTopY + 0.62 + Math.min(0.85, dist * 0.16),
+        (start.z + end.z) * 0.5
+      );
+      const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
+
+      const mat = new THREE.MeshStandardMaterial({
+        color: colorHex,
+        emissive: colorHex,
+        emissiveIntensity: 0.5,
+        roughness: 0.25,
+        transparent: true,
+        opacity: 0.92,
+      });
+
+      if (ar.dashed) {
+        const steps = Math.max(6, Math.round(dist * 3.2));
+        for (let i = 0; i < steps - 1; i++) {
+          const t = (i + 0.35) / steps;
+          const bead = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 10), mat);
+          bead.position.copy(curve.getPoint(t));
+          arrowsGroup.add(bead);
+        }
+      } else {
+        const shaftPts = curve.getPoints(24).slice(0, 22);
+        const shaftCurve = new THREE.CatmullRomCurve3(shaftPts);
+        arrowsGroup.add(new THREE.Mesh(new THREE.TubeGeometry(shaftCurve, 22, 0.068, 10, false), mat));
+      }
+
+      const tipPt = curve.getPoint(0.95);
+      const tangent = curve.getTangent(0.95).normalize();
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.38, 14), mat);
+      cone.position.copy(tipPt);
+      cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tangent);
+      arrowsGroup.add(cone);
+    }
+  }
+
+  function spawnLandingDust(x, z, colorHex = 0xfff3c4) {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.18, 0.28, 24),
+      new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(x, tileBaseTopY + 0.025, z);
+    dustGroup.add(ring);
+    activeFxRings.push({
+      mesh: ring,
+      age: 0,
+      life: 0.42,
+      startScale: 0.55,
+      endScale: 2.0,
+      startOpacity: 0.72,
+    });
+  }
+
+  function spawnTrailSpark(x, y, z, colorHex, size = 0.085, vy = 1.2) {
+    const m = new THREE.Mesh(
+      new THREE.OctahedronGeometry(size, 0),
+      new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.92 })
+    );
+    m.position.set(x + (Math.random() - 0.5) * 0.25, y, z + (Math.random() - 0.5) * 0.25);
+    fxGroup.add(m);
+    activeFxParticles.push({
+      mesh: m,
+      vx: (Math.random() - 0.5) * 0.9,
+      vy: vy + Math.random() * 0.8,
+      vz: (Math.random() - 0.5) * 0.9,
+      rotSpd: (Math.random() - 0.5) * 8,
+      age: 0,
+      life: 0.42 + Math.random() * 0.2,
+    });
+  }
+
+  function spawnImpactExplosion(x, z, colorHexInput, heavy = true) {
+    const colorHex = new THREE.Color(colorHexInput || '#ffd166');
+    if (fxLight) {
+      fxLight.color.copy(colorHex);
+      fxLight.position.set(x, tileBaseTopY + 1.4, z);
+      fxLightIntensity = heavy ? 4.2 : 3.2;
+    }
+    if (heavy) {
+      cameraShake = Math.max(cameraShake, 0.24);
+    }
+
+    // Double expanding elemental shockwave rings
+    for (let i = 0; i < 2; i++) {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.22, 0.38, 32),
+        new THREE.MeshBasicMaterial({
+          color: i === 0 ? colorHex : 0xffffff,
+          transparent: true,
+          opacity: 0.96,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(x, tileBaseTopY + 0.05 + i * 0.04, z);
+      fxGroup.add(ring);
+      activeFxRings.push({
+        mesh: ring,
+        age: -i * 0.08,
+        life: 0.72,
+        startScale: 0.35,
+        endScale: (heavy ? 3.5 : 2.8) + i * 0.5,
+        startOpacity: 0.96,
+      });
+    }
+
+    // 32 3D Elemental Impact Sparks exploding outward!
+    const count = heavy ? 32 : 20;
+    const sparkGeo = new THREE.OctahedronGeometry(0.115, 0);
+    for (let i = 0; i < count; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: i % 4 === 0 ? 0xffffff : colorHex,
+        transparent: true,
+        opacity: 1,
+      });
+      const m = new THREE.Mesh(sparkGeo, mat);
+      const ang = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+      const spd = 1.8 + Math.random() * 3.2;
+      m.position.set(x, tileBaseTopY + 0.45 + Math.random() * 0.35, z);
+      m.scale.setScalar(0.65 + Math.random() * 1.0);
+      fxGroup.add(m);
+      activeFxParticles.push({
+        mesh: m,
+        vx: Math.cos(ang) * spd,
+        vy: 3.0 + Math.random() * 3.4,
+        vz: Math.sin(ang) * spd,
+        rotSpd: (Math.random() - 0.5) * 12,
+        age: 0,
+        life: 0.65 + Math.random() * 0.35,
+      });
+    }
+  }
+
+  /**
+   * Spawns a signature 3D Pokémon Skill Attack from attacker (fromW) -> victim (toW)
+   * with dramatic impact flash, hit-shake, and per-species elemental projectiles/beams!
+   */
+  function spawnSignatureSkillAttack(fromW, toW, pieceKey, colorHexInput) {
+    const colorObj = new THREE.Color(colorHexInput || '#ffd166');
+    const start = new THREE.Vector3(fromW.x, tileBaseTopY + 0.68, fromW.z);
+    const end = new THREE.Vector3(toW.x, tileBaseTopY + 0.62, toW.z);
+
+    if (pieceKey === 'w_q') {
+      // ⚡ PIKACHU THUNDERBOLT: Jagged 3D zigzag lightning bolts from Pikachu + sky thunder strike!
+      const boltGroup = new THREE.Group();
+      for (let b = 0; b < 3; b++) {
+        const pts = [];
+        const segs = 9;
+        for (let i = 0; i <= segs; i++) {
+          const u = i / segs;
+          const p = new THREE.Vector3().lerpVectors(start, end, u);
+          if (i > 0 && i < segs) {
+            p.x += (Math.random() - 0.5) * 0.45;
+            p.y += Math.sin(u * Math.PI) * 0.45 + (Math.random() - 0.5) * 0.35;
+            p.z += (Math.random() - 0.5) * 0.45;
+          }
+          pts.push(p);
+        }
+        const curve = new THREE.CatmullRomCurve3(pts);
+        const m = new THREE.Mesh(
+          new THREE.TubeGeometry(curve, 18, b === 0 ? 0.065 : 0.038, 6, false),
+          new THREE.MeshBasicMaterial({ color: b === 0 ? 0xffffff : 0xffd166, transparent: true, opacity: 0.96 })
+        );
+        boltGroup.add(m);
+      }
+      // Vertical sky thunder strike crashing straight onto victim!
+      const skyPts = [];
+      for (let i = 0; i <= 7; i++) {
+        const u = i / 7;
+        skyPts.push(new THREE.Vector3(
+          toW.x + (i > 0 && i < 7 ? (Math.random() - 0.5) * 0.38 : 0),
+          tileBaseTopY + 4.8 * (1 - u) + 0.15,
+          toW.z + (i > 0 && i < 7 ? (Math.random() - 0.5) * 0.38 : 0)
+        ));
+      }
+      const skyBolt = new THREE.Mesh(
+        new THREE.TubeGeometry(new THREE.CatmullRomCurve3(skyPts), 14, 0.085, 6, false),
+        new THREE.MeshBasicMaterial({ color: 0xfff59d, transparent: true, opacity: 0.95 })
+      );
+      boltGroup.add(skyBolt);
+      fxGroup.add(boltGroup);
+      activeSkillAttacks.push({ kind: 'beam', mesh: boltGroup, age: 0, life: 0.46 });
+    } else if (pieceKey === 'w_r') {
+      // 🔥 CHARMANDER FLAMETHROWER: 5 roaring expanding 3D fireballs blasting straight at the target!
+      for (let i = 0; i < 5; i++) {
+        const ball = new THREE.Mesh(
+          new THREE.IcosahedronGeometry(0.16 + i * 0.02, 1),
+          new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xff5a1f : 0xffbe0b, transparent: true, opacity: 0.95 })
+        );
+        ball.position.copy(start);
+        fxGroup.add(ball);
+        activeSkillAttacks.push({
+          kind: 'proj', mesh: ball, start: start.clone(), end: end.clone(),
+          arcH: 0.18, spin: 12, grow: true, age: -i * 0.045, life: 0.28,
+        });
+      }
+    } else if (pieceKey === 'w_n') {
+      // 💧 GRENINJA WATER SHURIKEN: Spinning glowing 4-blade cyan 3D Water Shuriken!
+      const star = new THREE.Group();
+      const mat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.95 });
+      const coreMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      for (let i = 0; i < 4; i++) {
+        const blade = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.46, 4), mat);
+        blade.rotation.z = (i * Math.PI) / 2;
+        blade.position.set(Math.sin((-i * Math.PI) / 2) * 0.22, Math.cos((-i * Math.PI) / 2) * 0.22, 0);
+        star.add(blade);
+      }
+      star.add(new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), coreMat));
+      star.rotation.x = Math.PI / 2;
+      star.position.copy(start);
+      fxGroup.add(star);
+      activeSkillAttacks.push({
+        kind: 'proj', mesh: star, start: start.clone(), end: end.clone(),
+        arcH: 0.25, spin: 24, grow: false, age: 0, life: 0.34,
+      });
+    } else if (pieceKey === 'w_b') {
+      // 🌿 BULBASAUR VINE WHIP: Twin glowing emerald 3D vine lashes!
+      const vineGroup = new THREE.Group();
+      for (const side of [-1, 1]) {
+        const mid = new THREE.Vector3().lerpVectors(start, end, 0.5);
+        mid.y += 0.55;
+        mid.x += side * 0.45;
+        const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
+        const tube = new THREE.Mesh(
+          new THREE.TubeGeometry(curve, 18, 0.055, 6, false),
+          new THREE.MeshBasicMaterial({ color: side > 0 ? 0x34d399 : 0x86efac, transparent: true, opacity: 0.94 })
+        );
+        vineGroup.add(tube);
+      }
+      fxGroup.add(vineGroup);
+      activeSkillAttacks.push({ kind: 'beam', mesh: vineGroup, age: 0, life: 0.42 });
+    } else if (pieceKey === 'w_k') {
+      // 🔴 ASH POKÉBALL THROW: High-arc spinning 3D Pokéball tossed onto the target!
+      const ball = new THREE.Group();
+      const top = new THREE.Mesh(new THREE.SphereGeometry(0.19, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xe63946, roughness: 0.25 }));
+      const bot = new THREE.Mesh(new THREE.SphereGeometry(0.19, 16, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25 }));
+      const belt = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.022, 8, 18), new THREE.MeshBasicMaterial({ color: 0x1a1a1a }));
+      belt.rotation.x = Math.PI / 2;
+      ball.add(top, bot, belt);
+      ball.position.copy(start);
+      fxGroup.add(ball);
+      activeSkillAttacks.push({
+        kind: 'proj', mesh: ball, start: start.clone(), end: end.clone(),
+        arcH: 1.55, spin: 16, grow: false, age: 0, life: 0.35,
+      });
+    } else if (pieceKey === 'b_n' || pieceKey === 'b_r') {
+      // 👻 MIMIKYU SHADOW CLAW / 🦈 GARCHOMP DRAGON CLAW: 3 glowing 3D claw slash arcs ripping across the victim!
+      const clawGroup = new THREE.Group();
+      clawGroup.position.set(toW.x, tileBaseTopY + 0.65, toW.z);
+      const c1 = pieceKey === 'b_n' ? 0x9333ea : 0x3b82f6;
+      const c2 = pieceKey === 'b_n' ? 0xe879f9 : 0x67e8f9;
+      for (let i = -1; i <= 1; i++) {
+        const slash = new THREE.Mesh(
+          new THREE.TorusGeometry(0.55, 0.048, 8, 20, Math.PI * 0.72),
+          new THREE.MeshBasicMaterial({ color: i === 0 ? c2 : c1, transparent: true, opacity: 0.96 })
+        );
+        slash.position.set(i * 0.16, 0, i * 0.10);
+        slash.rotation.set(0.45, Math.atan2(toW.x - fromW.x, toW.z - fromW.z), -0.75);
+        clawGroup.add(slash);
+      }
+      fxGroup.add(clawGroup);
+      activeSkillAttacks.push({ kind: 'slash', mesh: clawGroup, age: 0, life: 0.44 });
+    } else if (pieceKey === 'b_q') {
+      // 💖 MEW PSYCHIC: 4 pulsing pink psychic energy rings streaming into the target!
+      for (let i = 0; i < 4; i++) {
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(0.24 + i * 0.05, 0.036, 8, 24),
+          new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xf472b6 : 0xfbcfe8, transparent: true, opacity: 0.92 })
+        );
+        ring.position.copy(start);
+        ring.lookAt(end);
+        fxGroup.add(ring);
+        activeSkillAttacks.push({
+          kind: 'proj', mesh: ring, start: start.clone(), end: end.clone(),
+          arcH: 0.12, spin: 0, grow: true, age: -i * 0.05, life: 0.28,
+        });
+      }
+    } else {
+      // ✨ EEVEE SWIFT / PSYDUCK WATER GUN / WOBBUFFET / CYNTHIA: Blazing elemental comet orbs!
+      for (let i = 0; i < 3; i++) {
+        const orb = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.18, 0),
+          new THREE.MeshBasicMaterial({ color: i === 0 ? 0xffffff : colorObj, transparent: true, opacity: 0.95 })
+        );
+        orb.position.copy(start);
+        fxGroup.add(orb);
+        activeSkillAttacks.push({
+          kind: 'proj', mesh: orb, start: start.clone(), end: end.clone(),
+          arcH: 0.35, spin: 14, grow: false, age: -i * 0.05, life: 0.28,
+        });
+      }
+    }
+  }
+
+  function playCaptureFX(move, skill) {
+    if (!initialized || !move || !move.to) return;
+    const key = move.from && move.to ? `${move.from.r},${move.from.c}->${move.to.r},${move.to.c}` : null;
+    // Trigger attacker's native GLB attack clip if it has one (e.g., Pikachu Impactrueno / Bulbasaur fight!)
+    const attackerEntry = activePieces.get(`${move.to.r},${move.to.c}`);
+    if (attackerEntry && attackerEntry.animations && attackerEntry.animations.length > 0) {
+      const actClip = pickActionClip(attackerEntry.animations);
+      if (actClip && attackerEntry.modelRoot) {
+        if (!attackerEntry.mixer) {
+          const normGroup = attackerEntry.modelRoot.children[0];
+          const orientGroup = normGroup && normGroup.children[0];
+          const targetObj = (orientGroup && orientGroup.children[0]) || attackerEntry.modelRoot;
+          attackerEntry.mixer = new THREE.AnimationMixer(targetObj);
+        }
+        const act = attackerEntry.mixer.clipAction(actClip);
+        act.reset();
+        act.setLoop(THREE.LoopOnce, 1);
+        act.clampWhenFinished = false;
+        act.play();
+      }
+    }
+
+    // If render() already launched the full 3-beat skill combat choreography for this exact move, don't duplicate!
+    if (key && key === lastCombatMoveKey) return;
+    const pos = rcToWorld(move.to.r, move.to.c);
+    spawnImpactExplosion(pos.x, pos.z, (skill && skill.color) || '#ffd166', true);
+  }
+
+  function rebuildHoverPath(fromSq, toSq, isCapture) {
+    const key = fromSq && toSq ? `${fromSq.r},${fromSq.c}->${toSq.r},${toSq.c}:${isCapture}` : '';
+    if (key === lastHoverPathKey) return;
+    lastHoverPathKey = key;
+    clearGroup(hoverPathGroup);
+    if (!fromSq || !toSq) return;
+
+    // Build iconic Fire Emblem glowing tactical step-path from selected unit to hovered legal tile!
+    const waypoints = [];
+    const dr = toSq.r - fromSq.r;
+    const dc = toSq.c - fromSq.c;
+    const isKnightJump = (Math.abs(dr) === 2 && Math.abs(dc) === 1) || (Math.abs(dr) === 1 && Math.abs(dc) === 2);
+
+    if (isKnightJump) {
+      // L-shaped tactical bend for Knight!
+      const p0 = rcToWorld(fromSq.r, fromSq.c);
+      const midR = Math.abs(dr) === 2 ? toSq.r : fromSq.r;
+      const midC = Math.abs(dr) === 2 ? fromSq.c : toSq.c;
+      const p1 = rcToWorld(midR, midC);
+      const p2 = rcToWorld(toSq.r, toSq.c);
+      waypoints.push(
+        new THREE.Vector3(p0.x, tileBaseTopY + 0.14, p0.z),
+        new THREE.Vector3(p1.x, tileBaseTopY + 0.18, p1.z),
+        new THREE.Vector3(p2.x, tileBaseTopY + 0.14, p2.z)
+      );
+    } else {
+      const steps = Math.max(Math.abs(dr), Math.abs(dc), 1);
+      for (let i = 0; i <= steps; i++) {
+        const rr = fromSq.r + (dr * i) / steps;
+        const cc = fromSq.c + (dc * i) / steps;
+        const pw = rcToWorld(rr, cc);
+        waypoints.push(new THREE.Vector3(pw.x, tileBaseTopY + 0.12, pw.z));
+      }
+    }
+
+    // High-contrast Fire Emblem Golden Tactical Path (or Crimson for Attack!)
+    const colorHex = isCapture ? 0xff2a55 : 0xffb703;
+    const mat = new THREE.MeshStandardMaterial({
+      color: colorHex,
+      emissive: colorHex,
+      emissiveIntensity: 0.55,
+      roughness: 0.2,
+      transparent: true,
+      opacity: 0.94,
+    });
+
+    if (waypoints.length >= 2) {
+      const curve = new THREE.CatmullRomCurve3(waypoints, false, 'catmullrom', 0.15);
+      const shaft = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.065, 8, false), mat);
+      hoverPathGroup.add(shaft);
+
+      const tipPt = curve.getPoint(0.96);
+      const tan = curve.getTangent(0.96).normalize();
+      const head = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.34, 12), mat);
+      head.position.copy(tipPt);
+      head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tan);
+      hoverPathGroup.add(head);
+    }
+  }
+
+  function triggerTileImpactBounce(r, c, impulse = -1.15) {
+    if (tileEntries[r] && tileEntries[r][c]) {
+      tileEntries[r][c].velY = impulse;
+    }
+  }
+
+  // ==================== STATE SYNC & MOVE ANIMATION ====================
+  function render(snap) {
+    if (!initialized || !snap || !snap.board) return;
+    applyBoardFlip(!!snap.flipped);
+    lastSnapshot = snap;
+
+    // 1. Update all 64 Fire Emblem 3D Tactical Tile Overlays & Glowing Rim Borders!
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const key = `${r},${c}`;
+        const te = tileEntries[r][c];
+        let color = null;
+        let borderColor = null;
+        let opacity = 0;
+        let pulse = false;
+        let isLegal = false;
+        let isSelected = false;
+
+        if (snap.fenceSet && snap.fenceSet.has(key)) {
+          color = 0xffc107; borderColor = 0xffd166; opacity = 0.34;
+        }
+        if (
+          snap.lastMove &&
+          ((snap.lastMove.from.r === r && snap.lastMove.from.c === c) ||
+            (snap.lastMove.to.r === r && snap.lastMove.to.c === c))
+        ) {
+          if (snap.lastMove.isOpponent) {
+            color = 0xff6b9d; borderColor = 0xffb3cc; opacity = 0.50;
+          } else {
+            color = 0xffe066; borderColor = 0xffb703; opacity = 0.44;
+          }
+        }
+        if (snap.enemyRangeSet && snap.enemyRangeSet.has(key)) {
+          // Fire Emblem Purple Danger Zone!
+          color = 0x9d4edd; borderColor = 0xd8b4fe; opacity = 0.52;
+        }
+        if (snap.legalEmptySet && snap.legalEmptySet.has(key)) {
+          // Iconic Vivid Fire Emblem Tactical Blue Move Range Tile!
+          color = 0x0ea5e9; borderColor = 0x38bdf8; opacity = 0.64; isLegal = true;
+        }
+        if (snap.legalCapSet && snap.legalCapSet.has(key)) {
+          // Iconic Vivid Fire Emblem Crimson Attack Range Tile!
+          color = 0xff2a55; borderColor = 0xff758f; opacity = 0.68; pulse = true; isLegal = true;
+        }
+        if (snap.escapeSet && snap.escapeSet.has(key)) {
+          color = 0x3b9ae1; borderColor = 0x93c5fd; opacity = 0.60; pulse = true;
+        }
+        if (snap.dangerSet && snap.dangerSet.has(key)) {
+          color = 0xff3b5c; borderColor = 0xff758f; opacity = 0.58; pulse = true;
+        }
+        if (snap.hintFromKey === key) {
+          color = 0xffb703; borderColor = 0xfff3b0; opacity = 0.70; pulse = true;
+        }
+        if (snap.hintToKey === key) {
+          color = 0x2ec483; borderColor = 0xa7f3d0; opacity = 0.66; pulse = true;
+        }
+        if (snap.selectedSq && snap.selectedSq.r === r && snap.selectedSq.c === c) {
+          color = 0xffd13b; borderColor = 0xffffff; opacity = 0.72; pulse = false; isSelected = true;
+        }
+
+        te.isLegal = isLegal;
+        te.isSelected = isSelected;
+
+        if (color !== null) {
+          te.overlay.visible = true;
+          te.overlay.material.color.setHex(color);
+          te.overlay.material.opacity = opacity;
+          te.baseOpacity = opacity;
+          te.pulse = pulse;
+          te.borderMesh.visible = true;
+          te.borderMesh.material.color.setHex(borderColor || color);
+        } else {
+          te.overlay.visible = false;
+          te.borderMesh.visible = false;
+          te.pulse = false;
+        }
+      }
+    }
+
+    if (!snap.selectedSq) {
+      rebuildHoverPath(null, null, false);
+    }
+
+    // 2. Detect new move for signature 3D movement animation & 3-Beat Capture Skill Combat!
+    const moveKey = snap.lastMove
+      ? `${snap.lastMove.from.r},${snap.lastMove.from.c}->${snap.lastMove.to.r},${snap.lastMove.to.c}`
+      : null;
+    const isNewMove = moveKey && moveKey !== lastRenderedMoveKey && snap.landedSq;
+    const moveFromKey = isNewMove ? `${snap.lastMove.from.r},${snap.lastMove.from.c}` : null;
+    const moveToKey = isNewMove ? `${snap.lastMove.to.r},${snap.lastMove.to.c}` : null;
+    lastRenderedMoveKey = moveKey;
+
+    let isCaptureCombat = false;
+    if (isNewMove && activePieces.has(moveToKey)) {
+      const victim = activePieces.get(moveToKey);
+      const newOcc = snap.board[snap.lastMove.to.r][snap.lastMove.to.c];
+      if (newOcc && victim.color !== newOcc.color) {
+        activePieces.delete(moveToKey);
+        const fromW = rcToWorld(snap.lastMove.from.r, snap.lastMove.from.c);
+        const toW = rcToWorld(snap.lastMove.to.r, snap.lastMove.to.c);
+        const dirX = (toW.x - fromW.x) || (Math.random() - 0.5);
+        const dirZ = (toW.z - fromW.z) || (victim.color === 'b' ? -1 : 1);
+        const len = Math.hypot(dirX, dirZ) || 1;
+        const skillColor = (snap.lastMove && snap.lastMove.skillColor) || '#ffd166';
+        const attackerKey = `${newOcc.color}_${newOcc.type}`;
+
+        if (!snap.isReviewing && snap.theme === 'pokemon') {
+          // 3-BEAT CINEMATIC SKILL COMBAT:
+          // Beat 1 (0..340ms): Attacker fires 3D signature skill at victim!
+          // Beat 2 (340ms): Impact hit-shake + elemental explosion + victim KO launch!
+          // Beat 3 (340ms..): Attacker advances into conquered square!
+          isCaptureCombat = true;
+          lastCombatMoveKey = moveKey;
+          spawnSignatureSkillAttack(fromW, toW, attackerKey, skillColor);
+          activeKnockedPieces.push({
+            group: victim.group,
+            baseX: toW.x,
+            baseZ: toW.z,
+            toR: snap.lastMove.to.r,
+            toC: snap.lastMove.to.c,
+            skillColor,
+            impacted: false,
+            vx: (dirX / len) * 4.4,
+            vy: 5.5,
+            vz: (dirZ / len) * 4.4,
+            age: -0.34, // Holds & trembles until 3D skill strikes at 340ms!
+            life: 0.58,
+          });
+        } else {
+          activeKnockedPieces.push({
+            group: victim.group,
+            impacted: true,
+            vx: (dirX / len) * 3.4,
+            vy: 4.2,
+            vz: (dirZ / len) * 3.4,
+            age: 0,
+            life: 0.55,
+          });
+        }
+      }
+    }
+
+    // 3. Reconcile activePieces against snap.board
+    const nextPieces = new Map();
+    const now = performance.now();
+
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const piece = snap.board[r][c];
+        if (!piece) continue;
+        const key = `${r},${c}`;
+        let entry = null;
+
+        if (isNewMove && key === moveToKey && activePieces.has(moveFromKey)) {
+          const prev = activePieces.get(moveFromKey);
+          if (prev.color === piece.color && prev.type === piece.type && prev.theme === snap.theme) {
+            entry = prev;
+            activePieces.delete(moveFromKey);
+            const fromW = rcToWorld(snap.lastMove.from.r, snap.lastMove.from.c);
+            const toW = rcToWorld(r, c);
+            entry.r = r;
+            entry.c = c;
+            entry.hitMesh.userData.sq = { r, c };
+            // Signature Per-Pokémon 3D Movement Animation!
+            const moveYaw = Math.atan2(toW.x - fromW.x, toW.z - fromW.z);
+            const isOppMove = !!(snap.lastMove && snap.lastMove.isOpponent);
+            const isReview = !!snap.isReviewing;
+            const style = snap.theme === 'pokemon' ? `${piece.color}_${piece.type}` : 'classic';
+            const moveDelayMs = isCaptureCombat ? 340 : 0;
+
+            let duration = isReview ? 240 : isOppMove ? 660 : 420;
+            if (!isReview) {
+              if (style === 'b_n') duration = isOppMove ? 920 : 780;       // Mimikyu Shadow Sneak underground dive!
+              else if (style === 'w_n') duration = isOppMove ? 780 : 620;  // Greninja 360° ninja front-flip leap!
+              else if (style === 'b_q') duration = isOppMove ? 740 : 560;  // Mew psychic twirl!
+              else if (style === 'w_q') duration = isOppMove ? 560 : 380;  // Pikachu quick-attack zip!
+            }
+
+            // Spawn Mimikyu's gliding dark purple Shadow Pool if Shadow Sneak!
+            let shadowPool = null;
+            if (style === 'b_n' && !isReview) {
+              const poolGroup = new THREE.Group();
+              const darkDisc = new THREE.Mesh(
+                new THREE.CircleGeometry(0.42, 24),
+                new THREE.MeshBasicMaterial({ color: 0x160926, transparent: true, opacity: 0.88, depthWrite: false })
+              );
+              darkDisc.rotation.x = -Math.PI / 2;
+              const auraRing = new THREE.Mesh(
+                new THREE.RingGeometry(0.34, 0.50, 24),
+                new THREE.MeshBasicMaterial({ color: 0xa855f7, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false })
+              );
+              auraRing.rotation.x = -Math.PI / 2;
+              auraRing.position.y = 0.004;
+              poolGroup.add(darkDisc, auraRing);
+              poolGroup.position.set(fromW.x, tileBaseTopY + 0.03, fromW.z);
+              fxGroup.add(poolGroup);
+              shadowPool = poolGroup;
+              activeShadowPools.push(poolGroup);
+            }
+
+            entry.anim = {
+              fromX: fromW.x,
+              fromZ: fromW.z,
+              toX: toW.x,
+              toZ: toW.z,
+              moveYaw,
+              style,
+              arcH: style === 'w_n' ? 1.85 : style === 'b_q' ? 0.90 : isOppMove ? 0.72 : 0.56,
+              startTime: now + moveDelayMs,
+              duration,
+              landed: false,
+              lastSparkAt: 0,
+              shadowPool,
+            };
+          }
+        }
+
+        if (!entry && activePieces.has(key)) {
+          const existing = activePieces.get(key);
+          if (existing.color === piece.color && existing.type === piece.type && existing.theme === snap.theme) {
+            entry = existing;
+            activePieces.delete(key);
+          }
+        }
+
+        if (!entry) {
+          entry = createPieceEntry(piece.color, piece.type, snap.theme, r, c);
+          piecesGroup.add(entry.group);
+          if (isNewMove && key === moveToKey) {
+            const fromW = rcToWorld(snap.lastMove.from.r, snap.lastMove.from.c);
+            const toW = rcToWorld(r, c);
+            const moveYaw = Math.atan2(toW.x - fromW.x, toW.z - fromW.z);
+            entry.anim = {
+              fromX: fromW.x,
+              fromZ: fromW.z,
+              toX: toW.x,
+              toZ: toW.z,
+              moveYaw,
+              arcH: piece.type === 'n' ? 1.38 : 0.56,
+              startTime: now,
+              duration: 320,
+              landed: false,
+            };
+          }
+        }
+
+        if (snap.wrongSq && snap.wrongSq.r === r && snap.wrongSq.c === c) {
+          entry.wobbleEnd = now + 460;
+        }
+
+        // Danger Radar floating 3D "!" alert badge
+        const isInDanger = snap.dangerSet && snap.dangerSet.has(key);
+        if (isInDanger && !entry.dangerSprite) {
+          const sp = new THREE.Sprite(
+            new THREE.SpriteMaterial({
+              map: getDangerBadgeTexture(),
+              transparent: true,
+              depthTest: false,
+            })
+          );
+          sp.position.set(0.28, 1.36, 0);
+          sp.scale.set(0.42, 0.42, 1);
+          sp.renderOrder = 25;
+          entry.group.add(sp);
+          entry.dangerSprite = sp;
+        } else if (!isInDanger && entry.dangerSprite) {
+          entry.group.remove(entry.dangerSprite);
+          entry.dangerSprite = null;
+        }
+
+        nextPieces.set(key, entry);
+      }
+    }
+
+    for (const oldEntry of activePieces.values()) {
+      piecesGroup.remove(oldEntry.group);
+    }
+    activePieces = nextPieces;
+
+    rebuildIndicators(snap);
+    rebuildLastMoveTrail(snap.lastMove);
+    rebuildArrows(snap.overlayArrows);
+  }
+
+  // ==================== RAYCASTING & 3D DRAGGING ====================
+  function updateNDCFromClient(clientX, clientY) {
+    const rect = renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+    if (x < 0 || y < 0 || x > rect.width || y > rect.height) return false;
+    ndc.x = (x / rect.width) * 2 - 1;
+    ndc.y = -(y / rect.height) * 2 + 1;
+    return true;
+  }
+
+  function getSquareFromClientPoint(clientX, clientY, opts = {}) {
+    if (!initialized || !renderer || !camera) return null;
+    if (!updateNDCFromClient(clientX, clientY)) return null;
+
+    raycaster.setFromCamera(ndc, camera);
+
+    let planeSq = null;
+    if (raycaster.ray.intersectPlane(boardPlane, tmpHit)) {
+      planeSq = worldToRC(tmpHit.x, tmpHit.z);
+    }
+    if (opts.planeOnly) return planeSq;
+
+    const hitMeshes = [];
+    for (const entry of activePieces.values()) hitMeshes.push(entry.hitMesh);
+    const hits = raycaster.intersectObjects(hitMeshes, false);
+
+    if (hits.length > 0) {
+      const hitSq = hits[0].object.userData.sq;
+      // If a tall selected Pokémon overlaps an empty legal square right behind it, prefer the legal square!
+      if (
+        opts.selectedSq &&
+        opts.legalTargets &&
+        planeSq &&
+        hitSq.r === opts.selectedSq.r &&
+        hitSq.c === opts.selectedSq.c &&
+        (planeSq.r !== hitSq.r || planeSq.c !== hitSq.c)
+      ) {
+        const isPlaneLegal = opts.legalTargets.some((m) => m.to.r === planeSq.r && m.to.c === planeSq.c);
+        if (isPlaneLegal) return planeSq;
+      }
+      return { r: hitSq.r, c: hitSq.c };
+    }
+
+    return planeSq;
+  }
+
+  function updateDrag3D(fromSq, clientX, clientY, legalTargets) {
+    if (!initialized || !fromSq) {
+      clearDrag3D();
+      return;
+    }
+    dragPieceKey = `${fromSq.r},${fromSq.c}`;
+
+    if (updateNDCFromClient(clientX, clientY)) {
+      raycaster.setFromCamera(ndc, camera);
+      if (raycaster.ray.intersectPlane(dragPlane, tmpHit)) {
+        dragWorldPos = {
+          x: Math.max(-4.3, Math.min(4.3, tmpHit.x)),
+          z: Math.max(-4.3, Math.min(4.3, tmpHit.z)),
+        };
+      }
+      const sq = raycaster.ray.intersectPlane(boardPlane, tmpHit) ? worldToRC(tmpHit.x, tmpHit.z) : null;
+
+      if (sq && legalTargets && legalTargets.some((m) => m.to.r === sq.r && m.to.c === sq.c)) {
+        const w = rcToWorld(sq.r, sq.c);
+        hoverRingMesh.position.set(w.x, tileBaseTopY + 0.03, w.z);
+        hoverRingMesh.visible = true;
+        hoverSq = sq;
+        const isCap = lastSnapshot && lastSnapshot.legalCapSet && lastSnapshot.legalCapSet.has(`${sq.r},${sq.c}`);
+        rebuildHoverPath(fromSq, sq, isCap);
+      } else {
+        hoverRingMesh.visible = false;
+        rebuildHoverPath(null, null, false);
+      }
+    }
+  }
+
+  function clearDrag3D() {
+    dragPieceKey = null;
+    dragWorldPos = null;
+    if (hoverRingMesh) hoverRingMesh.visible = false;
+    rebuildHoverPath(null, null, false);
+  }
+
+  // ==================== CAMERA CONTROLS ====================
+  function updateCameraPosition() {
+    if (!camera) return;
+    const sinPhi = Math.sin(camCur.phi);
+    const x = Math.sin(camCur.theta) * sinPhi * camCur.radius;
+    const y = Math.cos(camCur.phi) * camCur.radius;
+    const z = Math.cos(camCur.theta) * sinPhi * camCur.radius + camCur.targetZ;
+
+    let sx = 0;
+    let sy = 0;
+    if (cameraShake > 0.004) {
+      sx = (Math.random() - 0.5) * cameraShake;
+      sy = (Math.random() - 0.5) * cameraShake;
+    }
+
+    camera.position.set(x + sx, y + sy, z);
+    camera.lookAt(sx * 0.4, camCur.targetY + sy * 0.4, camCur.targetZ);
+  }
+
+  function setCameraPreset(presetName) {
+    const p = CAMERA_PRESETS[presetName] || CAMERA_PRESETS['3d'];
+    currentPreset = presetName in CAMERA_PRESETS ? presetName : '3d';
+    camTarget.theta = p.theta;
+    camTarget.phi = p.phi;
+    camTarget.radius = p.radius;
+    camTarget.targetY = p.targetY;
+    camTarget.targetZ = p.targetZ;
+    notifyCameraOffset();
+  }
+
+  function resetCamera() {
+    setCameraPreset(currentPreset);
+  }
+
+  function isCameraRotated() {
+    const base = CAMERA_PRESETS[currentPreset] || CAMERA_PRESETS['3d'];
+    return Math.abs(camTarget.theta - base.theta) > 0.03 || Math.abs(camTarget.phi - base.phi) > 0.04;
+  }
+
+  function notifyCameraOffset() {
+    if (typeof onCameraOffsetChange === 'function') {
+      onCameraOffsetChange(isCameraRotated());
+    }
+  }
+
+  function bindCameraOrbitEvents() {
+    const dom = renderer.domElement;
+    dom.addEventListener('contextmenu', (ev) => ev.preventDefault());
+
+    dom.addEventListener('pointerdown', (ev) => {
+      const isSecondary = ev.button === 2 || ev.button === 1;
+      let isOutsideGrid = false;
+      if (!isSecondary && ev.button === 0) {
+        const sq = getSquareFromClientPoint(ev.clientX, ev.clientY);
+        isOutsideGrid = !sq;
+      }
+      if (isSecondary || isOutsideGrid) {
+        ev.preventDefault();
+        orbitDrag = {
+          pointerId: ev.pointerId,
+          startX: ev.clientX,
+          startY: ev.clientY,
+          startTheta: camTarget.theta,
+          startPhi: camTarget.phi,
+        };
+      }
+    });
+
+    window.addEventListener('pointermove', (ev) => {
+      if (!orbitDrag || ev.pointerId !== orbitDrag.pointerId) return;
+      const dx = ev.clientX - orbitDrag.startX;
+      const dy = ev.clientY - orbitDrag.startY;
+      camTarget.theta = Math.max(-1.05, Math.min(1.05, orbitDrag.startTheta - dx * 0.0058));
+      camTarget.phi = Math.max(0.24, Math.min(1.05, orbitDrag.startPhi - dy * 0.0046));
+      notifyCameraOffset();
+    });
+
+    const endOrbit = (ev) => {
+      if (orbitDrag && ev.pointerId === orbitDrag.pointerId) orbitDrag = null;
+    };
+    window.addEventListener('pointerup', endOrbit);
+    window.addEventListener('pointercancel', endOrbit);
+
+    dom.addEventListener('dblclick', (ev) => {
+      const sq = getSquareFromClientPoint(ev.clientX, ev.clientY);
+      if (!sq) resetCamera();
+    });
+
+    // Fire Emblem live tactical hover cursor & movement path preview on pointer hover!
+    dom.addEventListener('pointermove', (ev) => {
+      if (orbitDrag || dragPieceKey || ev.pointerType === 'touch') return;
+      const sq = getSquareFromClientPoint(ev.clientX, ev.clientY, { planeOnly: true });
+      hoverSq = sq;
+
+      if (sq && lastSnapshot && lastSnapshot.selectedSq) {
+        const k = `${sq.r},${sq.c}`;
+        const isEmptyLegal = lastSnapshot.legalEmptySet && lastSnapshot.legalEmptySet.has(k);
+        const isCapLegal = lastSnapshot.legalCapSet && lastSnapshot.legalCapSet.has(k);
+        if (isEmptyLegal || isCapLegal) {
+          rebuildHoverPath(lastSnapshot.selectedSq, sq, isCapLegal);
+          return;
+        }
+      }
+      rebuildHoverPath(null, null, false);
+    });
+
+    dom.addEventListener('pointerleave', () => {
+      hoverSq = null;
+      rebuildHoverPath(null, null, false);
+    });
+  }
+
+  // Shortest-angle angular lerp helper
+  function lerpAngle(a, b, t) {
+    let diff = ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+    return a + diff * t;
+  }
+
+  // ==================== ANIMATION LOOP ====================
+  let lastFrameTime = 0;
+
+  function tick(now) {
+    if (!isVisible || !initialized) {
+      rafId = null;
+      return;
+    }
+    rafId = requestAnimationFrame(tick);
+
+    const dt = lastFrameTime ? Math.min(0.05, (now - lastFrameTime) / 1000) : 0.016;
+    lastFrameTime = now;
+    const t = now * 0.001;
+
+    // 1. Camera smooth interpolation
+    const lerp = 1 - Math.exp(-8 * dt);
+    camCur.theta += (camTarget.theta - camCur.theta) * lerp;
+    camCur.phi += (camTarget.phi - camCur.phi) * lerp;
+    camCur.radius += (camTarget.radius - camCur.radius) * lerp;
+    camCur.targetY += (camTarget.targetY - camCur.targetY) * lerp;
+    camCur.targetZ += (camTarget.targetZ - camCur.targetZ) * lerp;
+    updateCameraPosition();
+
+    // 2. Fire Emblem Individual 3D Tile Spring Elevation + Tactical Glow Pulse!
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const te = tileEntries[r][c];
+        const isHovered = hoverSq && hoverSq.r === r && hoverSq.c === c;
+        // Individual 3D block rises gently when selected, hovered, or part of legal Fire Emblem move range!
+        te.targetY = te.isSelected ? 0.075 : isHovered ? 0.055 : te.isLegal ? 0.025 : 0;
+
+        // Damped spring physics (feels crisp & tactile like NS2 Fire Emblem tiles!)
+        const force = (te.targetY - te.curY) * 140;
+        te.velY = (te.velY + force * dt) * Math.exp(-13 * dt);
+        te.curY += te.velY * dt;
+        te.group.position.y = te.curY;
+
+        if (te.overlay.visible && te.pulse) {
+          te.overlay.material.opacity = te.baseOpacity * (0.68 + 0.32 * Math.sin(t * 5.2));
+        }
+      }
+    }
+
+    // 2b. Fire Emblem 4-Corner Glowing Tactical Cursor smoothly glides between hovered / selected squares!
+    if (feCursorGroup) {
+      const activeSq = hoverSq || (lastSnapshot && lastSnapshot.selectedSq) || null;
+      if (activeSq) {
+        const w = rcToWorld(activeSq.r, activeSq.c);
+        const tileLift = tileEntries[activeSq.r] ? tileEntries[activeSq.r][activeSq.c].curY : 0;
+        if (!feCursorPos.initialized) {
+          feCursorPos.x = w.x;
+          feCursorPos.z = w.z;
+          feCursorPos.initialized = true;
+        } else {
+          const cLerp = 1 - Math.exp(-22 * dt);
+          feCursorPos.x += (w.x - feCursorPos.x) * cLerp;
+          feCursorPos.z += (w.z - feCursorPos.z) * cLerp;
+        }
+        feCursorGroup.visible = true;
+        feCursorGroup.position.set(feCursorPos.x, tileBaseTopY + tileLift + 0.055 + Math.sin(t * 6.0) * 0.014, feCursorPos.z);
+        const cs = 1.0 + Math.sin(t * 6.0) * 0.032;
+        feCursorGroup.scale.set(cs, 1, cs);
+      } else {
+        feCursorGroup.visible = false;
+        feCursorPos.initialized = false;
+      }
+    }
+
+    // 3. Spin selected golden halo
+    if (selectedHaloGroup) {
+      selectedHaloGroup.rotation.y = t * 1.6;
+      const s = 1 + Math.sin(t * 4.5) * 0.05;
+      selectedHaloGroup.scale.set(s, 1, s);
+    }
+
+    // 4. Animate legal crystals, capture rings & lock badges
+    for (const item of pulsingItems) {
+      if (item.kind === 'orb') {
+        item.mesh.position.y = item.baseY + Math.sin(t * 3.8 + item.phase) * 0.05;
+        item.mesh.rotation.y = t * 2.2 + item.phase;
+        item.mesh.scale.setScalar(1 + Math.sin(t * 3.8 + item.phase) * 0.08);
+      } else if (item.kind === 'capRing') {
+        const s = 0.94 + Math.sin(t * 5.5 + item.phase) * 0.08;
+        item.mesh.scale.set(s, s, 1);
+      } else if (item.kind === 'badge') {
+        item.mesh.position.y = item.baseY + Math.sin(t * 4.5 + item.phase) * 0.05;
+      }
+    }
+
+    // 5. Update every 3D Pokémon / Trainer / Classic piece
+    const selKey = lastSnapshot && lastSnapshot.selectedSq
+      ? `${lastSnapshot.selectedSq.r},${lastSnapshot.selectedSq.c}`
+      : null;
+
+    for (const [key, entry] of activePieces.entries()) {
+      // Advance real GLB skeletal animations!
+      if (entry.mixer) entry.mixer.update(dt);
+
+      const baseW = rcToWorld(entry.r, entry.c);
+      let desiredYaw = entry.baseYaw;
+
+      if (dragPieceKey === key && dragWorldPos) {
+        entry.group.position.x += (dragWorldPos.x - entry.group.position.x) * Math.min(1, 22 * dt);
+        entry.group.position.z += (dragWorldPos.z - entry.group.position.z) * Math.min(1, 22 * dt);
+        entry.group.position.y += (tileBaseTopY + 0.62 - entry.group.position.y) * Math.min(1, 18 * dt);
+        desiredYaw = camCur.theta; // Look happily at player while carried!
+      } else if (entry.anim) {
+        const a = entry.anim;
+        const elapsed = now - a.startTime;
+        desiredYaw = a.moveYaw;
+
+        if (elapsed < 0) {
+          // Capture Combat Wind-Up Beat: stand ready on FROM square charging & leaning into the skill attack!
+          const windP = 1 + elapsed / 340; // 0 -> 1
+          entry.group.position.set(a.fromX, tileBaseTopY + Math.sin(windP * Math.PI) * 0.14, a.fromZ);
+          if (entry.modelRoot) {
+            entry.modelRoot.scale.set(1 + windP * 0.08, 1 - windP * 0.04, 1 + windP * 0.08);
+          }
+        } else {
+          const p = Math.min(1, elapsed / a.duration);
+          const ease = 1 - Math.pow(1 - p, 3);
+          const curX = a.fromX + (a.toX - a.fromX) * ease;
+          const curZ = a.fromZ + (a.toZ - a.fromZ) * ease;
+
+          if (a.style === 'b_n') {
+            // 👻 MIMIKYU SHADOW SNEAK: Sink into ground -> glide invisibly as dark purple shadow pool -> burst out!
+            if (p < 0.28) {
+              const sub = p / 0.28;
+              entry.group.position.set(a.fromX, tileBaseTopY - sub * 0.95, a.fromZ);
+              if (entry.modelRoot) {
+                entry.modelRoot.visible = true;
+                entry.modelRoot.scale.set(1 + sub * 0.15, Math.max(0.05, 1 - sub * 0.92), 1 + sub * 0.15);
+              }
+              if (a.shadowPool) {
+                a.shadowPool.position.set(a.fromX, tileBaseTopY + 0.03, a.fromZ);
+                a.shadowPool.scale.setScalar(0.3 + sub * 0.9);
+                a.shadowPool.rotation.y += dt * 6;
+              }
+            } else if (p < 0.72) {
+              const glide = (p - 0.28) / 0.44;
+              const gx = a.fromX + (a.toX - a.fromX) * glide;
+              const gz = a.fromZ + (a.toZ - a.fromZ) * glide;
+              entry.group.position.set(gx, tileBaseTopY - 1.1, gz);
+              if (entry.modelRoot) entry.modelRoot.visible = false;
+              if (a.shadowPool) {
+                a.shadowPool.position.set(gx, tileBaseTopY + 0.032, gz);
+                a.shadowPool.scale.setScalar(1.05 + Math.sin(glide * Math.PI * 4) * 0.14);
+                a.shadowPool.rotation.y += dt * 10;
+              }
+              if (now - a.lastSparkAt > 55) {
+                a.lastSparkAt = now;
+                spawnTrailSpark(gx, tileBaseTopY + 0.15, gz, 0x9333ea, 0.09, 1.4);
+              }
+            } else {
+              const rise = (p - 0.72) / 0.28;
+              const pop = 1 - Math.pow(1 - rise, 3);
+              entry.group.position.set(a.toX, tileBaseTopY - (1 - pop) * 0.90 + Math.sin(rise * Math.PI) * 0.22, a.toZ);
+              if (entry.modelRoot) {
+                entry.modelRoot.visible = true;
+                entry.modelRoot.scale.set(1.12 - pop * 0.12, 0.2 + pop * 0.8, 1.12 - pop * 0.12);
+              }
+              if (a.shadowPool) {
+                a.shadowPool.position.set(a.toX, tileBaseTopY + 0.03, a.toZ);
+                a.shadowPool.scale.setScalar(Math.max(0.01, (1 - rise) * 1.25));
+              }
+            }
+          } else if (a.style === 'w_n') {
+            // 🐸 GRENINJA NINJA SOMERSAULT LEAP: Crouch anticipation -> high 360° mid-air front flip!
+            if (p < 0.14) {
+              const c = p / 0.14;
+              entry.group.position.set(a.fromX, tileBaseTopY, a.fromZ);
+              if (entry.modelRoot) entry.modelRoot.scale.set(1 + c * 0.14, 1 - c * 0.26, 1 + c * 0.14);
+            } else {
+              const fp = (p - 0.14) / 0.86;
+              const fe = 1 - Math.pow(1 - fp, 2.4);
+              const nx = a.fromX + (a.toX - a.fromX) * fe;
+              const nz = a.fromZ + (a.toZ - a.fromZ) * fe;
+              const ny = tileBaseTopY + Math.sin(fp * Math.PI) * a.arcH;
+              entry.group.position.set(nx, ny, nz);
+              if (entry.modelRoot) {
+                entry.modelRoot.scale.set(1, 1, 1);
+                entry.modelRoot.rotation.x = fp * Math.PI * 2; // Full 360° ninja front flip!
+              }
+              if (now - a.lastSparkAt > 65) {
+                a.lastSparkAt = now;
+                spawnTrailSpark(nx, ny + 0.25, nz, 0x38bdf8, 0.08, 0.5);
+              }
+            }
+          } else if (a.style === 'w_q') {
+            // ⚡ PIKACHU QUICK ATTACK ELECTRIC DASH!
+            entry.group.position.set(curX, tileBaseTopY + Math.sin(p * Math.PI) * 0.34, curZ);
+            if (entry.modelRoot) entry.modelRoot.rotation.x = Math.sin(p * Math.PI) * 0.28;
+            if (now - a.lastSparkAt > 50) {
+              a.lastSparkAt = now;
+              spawnTrailSpark(curX, tileBaseTopY + 0.35, curZ, 0xffd166, 0.085, 0.9);
+            }
+          } else if (a.style === 'b_q') {
+            // 💖 MEW PSYCHIC FLOATING 360° TWIRL!
+            const ny = tileBaseTopY + Math.sin(p * Math.PI) * a.arcH;
+            entry.group.position.set(curX, ny, curZ);
+            desiredYaw = a.moveYaw + p * Math.PI * 2;
+            if (now - a.lastSparkAt > 65) {
+              a.lastSparkAt = now;
+              spawnTrailSpark(curX, ny + 0.4, curZ, 0xf472b6, 0.08, 0.7);
+            }
+          } else if (a.style === 'w_r') {
+            // 🔥 CHARMANDER FLAME CHARGE DOUBLE-BOUND!
+            const hopY = Math.abs(Math.sin(p * Math.PI * 2)) * 0.44;
+            entry.group.position.set(curX, tileBaseTopY + hopY, curZ);
+            if (now - a.lastSparkAt > 65) {
+              a.lastSparkAt = now;
+              spawnTrailSpark(curX, tileBaseTopY + 0.28, curZ, 0xff6b35, 0.08, 1.0);
+            }
+          } else if (a.style === 'b_r') {
+            // 🦈 GARCHOMP SUPERSONIC DRAGON SWOOP!
+            entry.group.position.set(curX, tileBaseTopY + Math.sin(p * Math.PI) * 0.62, curZ);
+            if (entry.modelRoot) entry.modelRoot.rotation.x = Math.sin(p * Math.PI) * 0.36;
+            if (now - a.lastSparkAt > 60) {
+              a.lastSparkAt = now;
+              spawnTrailSpark(curX, tileBaseTopY + 0.45, curZ, 0x60a5fa, 0.09, 0.6);
+            }
+          } else if (a.style === 'w_b') {
+            // 🌿 BULBASAUR BOUNCY DOUBLE-HOP!
+            entry.group.position.set(curX, tileBaseTopY + Math.abs(Math.sin(p * Math.PI * 2)) * 0.48, curZ);
+            if (now - a.lastSparkAt > 75) {
+              a.lastSparkAt = now;
+              spawnTrailSpark(curX, tileBaseTopY + 0.25, curZ, 0x52b788, 0.075, 0.8);
+            }
+          } else if (a.style === 'b_b') {
+            // 🛡️ WOBBUFFET COMICAL BOING-BOING SQUASH & STRETCH!
+            const bounce = Math.abs(Math.sin(p * Math.PI * 2));
+            entry.group.position.set(curX, tileBaseTopY + bounce * 0.56, curZ);
+            if (entry.modelRoot) {
+              entry.modelRoot.scale.set(1.14 - bounce * 0.22, 0.84 + bounce * 0.28, 1.14 - bounce * 0.22);
+            }
+          } else if (a.style === 'b_p') {
+            // 🦆 PSYDUCK CUTE WADDLING DUCK STEPS!
+            entry.group.position.set(curX, tileBaseTopY + Math.abs(Math.sin(p * Math.PI * 3)) * 0.24, curZ);
+            if (entry.modelRoot) entry.modelRoot.rotation.z = Math.sin(p * Math.PI * 6) * 0.22;
+          } else {
+            // Agile Eevee hop / Trainer stride / Classic smooth arc
+            entry.group.position.set(curX, tileBaseTopY + Math.sin(p * Math.PI) * a.arcH, curZ);
+          }
+
+          if (p >= 1) {
+            if (!a.landed) {
+              a.landed = true;
+              const slam = a.style === 'b_r' ? -1.85 : a.style === 'w_n' || a.style === 'b_n' ? -1.5 : -1.15;
+              triggerTileImpactBounce(entry.r, entry.c, slam);
+              const dustCol = a.style === 'b_n' ? 0xa855f7 : a.style === 'w_n' ? 0x38bdf8 : entry.color === 'w' ? 0xffe08a : 0xd8b4fe;
+              spawnLandingDust(a.toX, a.toZ, dustCol);
+            }
+            if (a.shadowPool) {
+              fxGroup.remove(a.shadowPool);
+              a.shadowPool = null;
+            }
+            if (entry.modelRoot) {
+              entry.modelRoot.visible = true;
+              entry.modelRoot.rotation.x = 0;
+              entry.modelRoot.rotation.z = 0;
+              entry.modelRoot.scale.set(1, 1, 1);
+            }
+            entry.anim = null;
+          }
+        }
+      } else {
+        const isSelected = key === selKey;
+        const tileLift = tileEntries[entry.r] ? tileEntries[entry.r][entry.c].curY : 0;
+        // Selected Pokémon playfully bounces & turns slightly toward the camera ("ready coach!")
+        const hop = isSelected ? 0.14 + Math.abs(Math.sin(t * 5.6)) * 0.14 : 0;
+        const hover = entry.floatY > 0 ? Math.sin(t * 2.8 + entry.phase) * 0.08 : 0;
+
+        let wobbleX = 0;
+        if (entry.wobbleEnd > now) {
+          const rem = (entry.wobbleEnd - now) / 460;
+          wobbleX = Math.sin(rem * Math.PI * 6) * 0.14 * rem;
+        }
+
+        entry.group.position.x += (baseW.x + wobbleX - entry.group.position.x) * Math.min(1, 16 * dt);
+        entry.group.position.z += (baseW.z - entry.group.position.z) * Math.min(1, 16 * dt);
+        entry.group.position.y += (tileBaseTopY + tileLift + hop + hover - entry.group.position.y) * Math.min(1, 16 * dt);
+
+        if (isSelected && entry.theme === 'pokemon') {
+          desiredYaw = camCur.theta + (entry.color === 'w' ? 0.25 : 0);
+        }
+
+        // Lively subtle breathing for Pokémon without skeletal idle loops & for Chibi Trainers
+        if (entry.modelRoot && entry.theme === 'pokemon' && !entry.mixer) {
+          const breath = Math.sin(t * 2.8 + entry.phase) * 0.028;
+          entry.modelRoot.scale.set(1 - breath * 0.35, 1 + breath, 1 - breath * 0.35);
+        } else if (entry.isPlaceholder && entry.modelRoot) {
+          entry.modelRoot.rotation.y += dt * 3.5;
+        }
+      }
+
+      // Smoothly turn Pokémon / Trainer model toward desired facing yaw
+      if (entry.modelRoot && entry.theme === 'pokemon' && !entry.isPlaceholder) {
+        entry.currentYaw = lerpAngle(entry.currentYaw, desiredYaw, Math.min(1, 10 * dt));
+        entry.modelRoot.rotation.y = entry.currentYaw;
+      }
+
+      if (entry.dangerSprite) {
+        const s = 0.40 + Math.sin(t * 7.5) * 0.05;
+        entry.dangerSprite.scale.set(s, s, 1);
+      }
+    }
+
+    // 6. Animate 3D Skill Projectiles / Lightning / Claws / Pokéball Attacks!
+    for (let i = activeSkillAttacks.length - 1; i >= 0; i--) {
+      const sk = activeSkillAttacks[i];
+      sk.age += dt;
+      if (sk.age < 0) {
+        sk.mesh.visible = false;
+        continue;
+      }
+      sk.mesh.visible = true;
+      const prog = sk.age / sk.life;
+      if (prog >= 1) {
+        fxGroup.remove(sk.mesh);
+        sk.mesh.traverse((o) => {
+          if (o.geometry) o.geometry.dispose();
+          if (o.material) o.material.dispose();
+        });
+        activeSkillAttacks.splice(i, 1);
+      } else if (sk.kind === 'proj') {
+        const p = Math.min(1, prog);
+        sk.mesh.position.lerpVectors(sk.start, sk.end, p);
+        sk.mesh.position.y += Math.sin(p * Math.PI) * (sk.arcH || 0);
+        if (sk.spin) sk.mesh.rotation.z += sk.spin * dt;
+        if (sk.grow) sk.mesh.scale.setScalar(0.6 + p * 1.15);
+      } else if (sk.kind === 'beam') {
+        const flick = 0.75 + Math.sin(prog * Math.PI * 10) * 0.25;
+        sk.mesh.traverse((o) => {
+          if (o.material) o.material.opacity = (1 - prog * 0.85) * flick;
+        });
+      } else if (sk.kind === 'slash') {
+        sk.mesh.scale.setScalar(0.55 + prog * 1.1);
+        sk.mesh.rotation.z += dt * 4.5;
+        sk.mesh.traverse((o) => {
+          if (o.material) o.material.opacity = Math.max(0, 1 - prog);
+        });
+      }
+    }
+
+    // 6b. Animate knocked-out captured pieces (with delayed skill-impact tremble -> HIT-SHAKE -> KO launch!)
+    for (let i = activeKnockedPieces.length - 1; i >= 0; i--) {
+      const k = activeKnockedPieces[i];
+      k.age += dt;
+      if (k.age < 0) {
+        // Anticipation hit-tremble right before impact!
+        if (k.age > -0.14 && k.baseX !== undefined) {
+          k.group.position.x = k.baseX + (Math.random() - 0.5) * 0.14;
+          k.group.position.z = k.baseZ + (Math.random() - 0.5) * 0.14;
+        }
+        continue;
+      }
+      if (!k.impacted) {
+        k.impacted = true;
+        spawnImpactExplosion(k.baseX, k.baseZ, k.skillColor, true);
+        if (k.toR !== undefined && k.toC !== undefined) {
+          triggerTileImpactBounce(k.toR, k.toC, -1.95);
+        }
+      }
+      if (k.age >= k.life) {
+        piecesGroup.remove(k.group);
+        activeKnockedPieces.splice(i, 1);
+      } else {
+        k.group.position.x += k.vx * dt;
+        k.group.position.y += k.vy * dt;
+        k.group.position.z += k.vz * dt;
+        k.vy -= 16 * dt;
+        k.group.rotation.x += 9 * dt;
+        k.group.rotation.z += 7 * dt;
+        k.group.scale.setScalar(Math.max(0.01, 1 - k.age / k.life));
+      }
+    }
+
+    // Decay impact camera micro-shake smoothly
+    if (cameraShake > 0.002) {
+      cameraShake *= Math.exp(-11 * dt);
+    } else {
+      cameraShake = 0;
+    }
+
+    // 7. Shockwave rings & landing dust
+    for (let i = activeFxRings.length - 1; i >= 0; i--) {
+      const r = activeFxRings[i];
+      r.age += dt;
+      if (r.age < 0) continue;
+      const p = r.age / r.life;
+      if (p >= 1) {
+        if (r.mesh.parent) r.mesh.parent.remove(r.mesh);
+        r.mesh.geometry.dispose();
+        r.mesh.material.dispose();
+        activeFxRings.splice(i, 1);
+      } else {
+        const ease = 1 - Math.pow(1 - p, 2);
+        r.mesh.scale.setScalar(r.startScale + (r.endScale - r.startScale) * ease);
+        r.mesh.material.opacity = r.startOpacity * (1 - p);
+      }
+    }
+
+    // 8. 3D Elemental Sparks
+    for (let i = activeFxParticles.length - 1; i >= 0; i--) {
+      const p = activeFxParticles[i];
+      p.age += dt;
+      const prog = p.age / p.life;
+      if (prog >= 1) {
+        fxGroup.remove(p.mesh);
+        p.mesh.geometry.dispose();
+        p.mesh.material.dispose();
+        activeFxParticles.splice(i, 1);
+      } else {
+        p.mesh.position.x += p.vx * dt;
+        p.mesh.position.y += p.vy * dt;
+        p.mesh.position.z += p.vz * dt;
+        p.vy -= 9.5 * dt;
+        p.mesh.rotation.x += p.rotSpd * dt;
+        p.mesh.rotation.y += p.rotSpd * dt;
+        p.mesh.material.opacity = 1 - prog;
+        p.mesh.scale.setScalar(Math.max(0.01, 1 - prog * 0.7));
+      }
+    }
+
+    if (fxLight && fxLightIntensity > 0.01) {
+      fxLightIntensity *= Math.exp(-5.5 * dt);
+      fxLight.intensity = fxLightIntensity;
+    } else if (fxLight) {
+      fxLight.intensity = 0;
+    }
+
+    if (window.ChessWorld3D) {
+      window.ChessWorld3D.update(dt, t);
+    }
+
+    renderer.render(scene, camera);
+  }
+
+  // ==================== PUBLIC LIFECYCLE ====================
+  function resize() {
+    if (!initialized || !container || !renderer || !camera) return;
+    const w = container.clientWidth;
+    const h = container.clientHeight;
+    if (w < 10 || h < 10) return;
+
+    camera.aspect = w / h;
+    const baseFov = 36;
+    camera.fov = w < h ? baseFov / (w / h) : baseFov;
+    camera.updateProjectionMatrix();
+    renderer.setSize(w, h, false);
+  }
+
+  function init(containerEl, opts = {}) {
+    if (initialized) return true;
+    if (!isSupported() || !containerEl) return false;
+
+    THREE = window.THREE;
+    container = containerEl;
+    onCameraOffsetChange = opts.onCameraOffsetChange || null;
+
+    raycaster = new THREE.Raycaster();
+    boardPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -tileBaseTopY);
+    dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(tileBaseTopY + 0.62));
+    ndc = new THREE.Vector2();
+    tmpHit = new THREE.Vector3();
+
+    scene = new THREE.Scene();
+
+    const w = Math.max(container.clientWidth || 600, 100);
+    const h = Math.max(container.clientHeight || 600, 100);
+    camera = new THREE.PerspectiveCamera(36, w / h, 0.5, 120);
+
+    renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: false,
+      powerPreference: 'high-performance',
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(w, h, false);
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    renderer.toneMapping = THREE.LinearToneMapping;
+    renderer.toneMappingExposure = 0.92;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    renderer.domElement.className = 'board3d-canvas';
+    container.innerHTML = '';
+    container.appendChild(renderer.domElement);
+
+    // Rich, saturated Nintendo Switch OLED daylight lighting rig (vivid reds, oranges, golds & Fire Emblem blues!)
+    const hemi = new THREE.HemisphereLight(0xfff9eb, 0x67a858, 0.72);
+    scene.add(hemi);
+
+    const sun = new THREE.DirectionalLight(0xfff0cc, 0.94);
+    sun.position.set(8.5, 13.8, 5.8);
+    sun.castShadow = true;
+    sun.shadow.mapSize.width = 2048;
+    sun.shadow.mapSize.height = 2048;
+    sun.shadow.camera.near = 2;
+    sun.shadow.camera.far = 36;
+    const d = 11.4;
+    sun.shadow.camera.left = -d;
+    sun.shadow.camera.right = d;
+    sun.shadow.camera.top = d;
+    sun.shadow.camera.bottom = -d;
+    sun.shadow.bias = -0.0006;
+    scene.add(sun);
+
+    const rim = new THREE.DirectionalLight(0xd9c8ff, 0.45);
+    rim.position.set(-6.0, 7.5, -7.5);
+    scene.add(rim);
+
+    worldRefs.hemi = hemi;
+    worldRefs.sun = sun;
+    worldRefs.rim = rim;
+
+    fxLight = new THREE.PointLight(0xffd166, 0, 7.5, 1.8);
+    scene.add(fxLight);
+
+    initGLTFLoader();
+    buildSharedResources();
+    buildBoardDiorama();
+    if (window.ChessWorld3D) {
+      window.ChessWorld3D.init(scene, worldRefs);
+    }
+    updateCameraPosition();
+    bindCameraOrbitEvents();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => resize());
+      resizeObserver.observe(container);
+    } else {
+      window.addEventListener('resize', resize);
+    }
+
+    // Preload all 10 real 3D Pokémon GLB models right away (smaller ones first!)
+    const loadOrder = ['w_q', 'w_r', 'w_p', 'b_q', 'b_r', 'b_b', 'b_n', 'b_p', 'w_b', 'w_n'];
+    for (const key of loadOrder) {
+      loadPokemonGLB(key);
+    }
+
+    initialized = true;
+    return true;
+  }
+
+  function setVisible(visible) {
+    isVisible = !!visible;
+    if (isVisible && initialized) {
+      resize();
+      if (!rafId) {
+        lastFrameTime = 0;
+        rafId = requestAnimationFrame(tick);
+      }
+    } else if (!isVisible && rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  }
+
+  function getDomElement() {
+    return renderer ? renderer.domElement : null;
+  }
+
+  function setScene(sceneId, autoMatchWeather = true) {
+    if (window.ChessWorld3D) {
+      return window.ChessWorld3D.setScene(sceneId, autoMatchWeather);
+    }
+    return 'sunny';
+  }
+
+  function setWeather(weatherId) {
+    if (window.ChessWorld3D) {
+      window.ChessWorld3D.setWeather(weatherId);
+    }
+  }
+
+  root.ChessBoard3D = {
+    isSupported,
+    init,
+    render,
+    resize,
+    setVisible,
+    setCameraPreset,
+    resetCamera,
+    setScene,
+    setWeather,
+    getSquareFromClientPoint,
+    updateDrag3D,
+    clearDrag3D,
+    playCaptureFX,
+    getDomElement,
+  };
+})(typeof window !== 'undefined' ? window : globalThis);

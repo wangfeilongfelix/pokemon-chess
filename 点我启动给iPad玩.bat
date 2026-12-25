@@ -42,7 +42,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$listener = New-Object System.Net.HttpListener; " ^
   "$listener.Prefixes.Add('http://+:8888/'); " ^
   "try { $listener.Start() } catch { $listener = New-Object System.Net.HttpListener; $listener.Prefixes.Add('http://localhost:8888/'); $listener.Start(); Write-Host '仅本机可访问（如需给iPad访问请右键以管理员身份运行本脚本）' }; " ^
-  "$mime = @{'.html'='text/html; charset=utf-8';'.css'='text/css; charset=utf-8';'.js'='application/javascript; charset=utf-8';'.png'='image/png';'.mp3'='audio/mpeg';'.svg'='image/svg+xml';'.json'='application/json'}; " ^
+  "$mime = @{'.html'='text/html; charset=utf-8';'.css'='text/css; charset=utf-8';'.js'='application/javascript; charset=utf-8';'.png'='image/png';'.mp3'='audio/mpeg';'.svg'='image/svg+xml';'.json'='application/json';'.glb'='model/gltf-binary';'.wasm'='application/wasm';'.webp'='image/webp'}; " ^
   "while ($listener.IsListening) { " ^
   "  $ctx = $listener.GetContext(); " ^
   "  $rel = $ctx.Request.Url.AbsolutePath.TrimStart('/'); if ([string]::IsNullOrEmpty($rel)) { $rel = 'index.html' }; " ^

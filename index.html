@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-title" content="精灵象棋" />
   <title>小智的宝可梦象棋乐园</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%23FFE066' stroke='%235C3D00' stroke-width='6'/%3E%3Ccircle cx='35' cy='46' r='6' fill='%23222'/%3E%3Ccircle cx='65' cy='46' r='6' fill='%23222'/%3E%3Ccircle cx='25' cy='60' r='8' fill='%23FF595E'/%3E%3Ccircle cx='75' cy='60' r='8' fill='%23FF595E'/%3E%3Cpath d='M40 62 Q50 72 60 62' fill='none' stroke='%235C3D00' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="styles.css?v=10" />
+  <link rel="stylesheet" href="styles.css?v=20" />
 </head>
 <body>
   <canvas id="confetti-canvas" class="confetti-canvas"></canvas>
@@ -98,11 +98,34 @@
     <div class="play-layout">
       <!-- Board Column -->
       <section class="board-stage">
-        <div class="board-frame">
-          <div id="chessboard" class="chessboard" role="grid" aria-label="国际象棋棋盘"></div>
-          <svg id="board-overlay" class="board-overlay" viewBox="0 0 800 800" preserveAspectRatio="none"></svg>
+        <div class="board-view-bar" id="board-view-bar" role="group" aria-label="棋盘视角切换">
+          <button class="view-mode-btn active" data-board-mode="3d" title="真 3D 宝可梦立体对战视角">🧊 3D 立体</button>
+          <button class="view-mode-btn" data-board-mode="top3d" title="高空俯视 3D 视角（数格子更轻松）">📐 高空 3D</button>
+          <button class="view-mode-btn" data-board-mode="2d" title="切回经典 2D 平面棋盘">🗺️ 2D 平面</button>
+          <button id="btn-reset-cam" class="view-mode-btn view-reset-btn hidden" title="一键摆正 3D 视角">↺ 摆正</button>
+        </div>
+        <div class="board-frame mode-3d" id="board-frame">
+          <div id="board3d-container" class="board3d-container" aria-label="3D宝可梦国际象棋棋盘"></div>
+          <div id="chessboard" class="chessboard hidden" role="grid" aria-label="国际象棋棋盘"></div>
+          <svg id="board-overlay" class="board-overlay hidden" viewBox="0 0 800 800" preserveAspectRatio="none"></svg>
           <div id="skill-fx-layer" class="skill-fx-layer"></div>
           <div id="drag-ghost" class="drag-ghost hidden"></div>
+        </div>
+        <div class="world-fx-bar" id="world-fx-bar" role="group" aria-label="3D场景与天气切换">
+          <div class="fx-pill-group">
+            <button class="fx-pill active" data-scene="meadow" title="阳光绿草地">🌿 草地</button>
+            <button class="fx-pill" data-scene="snow" title="冰雪雪地与小雪人">❄️ 雪地</button>
+            <button class="fx-pill" data-scene="rain" title="细雨森林与水洼涟漪">🌧️ 雨天</button>
+            <button class="fx-pill" data-scene="beach" title="阳光海边与3D海浪">🏖️ 海边</button>
+            <button class="fx-pill" data-scene="prairie" title="呼呼大风高原大草地与风车">🌾 大草地</button>
+          </div>
+          <span class="fx-divider" aria-hidden="true"></span>
+          <div class="fx-pill-group">
+            <button class="fx-pill fx-weather-pill active" data-weather="sunny" title="晴朗微光">☀️ 晴</button>
+            <button class="fx-pill fx-weather-pill" data-weather="wind" title="3D 刮风与飞叶">💨 风</button>
+            <button class="fx-pill fx-weather-pill" data-weather="rain" title="3D 下雨与涟漪">🌧️ 雨</button>
+            <button class="fx-pill fx-weather-pill" data-weather="snow" title="3D 漫天飘雪">❄️ 雪</button>
+          </div>
         </div>
       </section>
 
@@ -133,6 +156,10 @@
 
         <!-- Battle Preset & Assists Bar -->
         <div id="battle-nav" class="panel-card battle-nav hidden">
+          <div class="battle-side-row" id="battle-side-row" role="group" aria-label="选择执白先手或执黑后手">
+            <button id="btn-side-w" class="side-chip side-w active" data-side="w">☀️ 执白 · 小智（先手）</button>
+            <button id="btn-side-b" class="side-chip side-b" data-side="b">🌙 执黑 · 竹兰（后手）</button>
+          </div>
           <div class="battle-presets" id="battle-presets"></div>
           <div class="battle-toggles">
             <button id="btn-toggle-shield" class="toggle-chip active">🛡️ 防丢子提醒：开</button>
@@ -198,20 +225,31 @@
           </button>
         </div>
 
-        <!-- Battle Action Buttons -->
-        <div id="battle-actions" class="action-row hidden">
-          <button id="btn-undo" class="big-btn btn-gold">
-            <span class="btn-ico">↩️</span>
-            <span>悔一步</span>
+        <!-- Battle Read-Only History Review & Reset Bar (No Undo!) -->
+        <div id="battle-actions" class="battle-actions-stack hidden">
+          <div class="review-status-bar" id="battle-review-status">📜 第 0 步 · 可后退看对手走法（不能悔棋）</div>
+          <button id="btn-review-live" class="big-btn btn-success btn-review-live-banner hidden">
+            <span class="btn-ico">⏩</span>
+            <span>回到当前最新局面继续下棋</span>
           </button>
-          <button id="btn-battle-reset" class="big-btn btn-soft">
-            <span class="btn-ico">🔄</span>
-            <span>新开一局</span>
-          </button>
+          <div class="action-row action-row-3">
+            <button id="btn-review-back" class="big-btn btn-gold" title="连续后退查看对手之前每一步走了什么（不能悔棋）">
+              <span class="btn-ico">⏮️</span>
+              <span>后退看</span>
+            </button>
+            <button id="btn-review-forward" class="big-btn btn-soft" title="前进一步查看后面的走法">
+              <span class="btn-ico">⏭️</span>
+              <span>前进</span>
+            </button>
+            <button id="btn-battle-reset" class="big-btn btn-soft">
+              <span class="btn-ico">🔄</span>
+              <span>新开局</span>
+            </button>
+          </div>
         </div>
 
         <div class="micro-tip" id="micro-tip">
-          💡 小秘密：点一下竹兰队的棋子，可以看到它能攻击哪些格子哦！
+          💡 小秘密：点一下竹兰队的宝可梦能看它的攻击范围；电脑上按住右键（或拖动木框边缘）还能转一转 3D 视角欣赏立体宝可梦哦！
         </div>
       </aside>
     </div>
@@ -295,11 +333,17 @@
     </div>
   </div>
 
-  <script src="js/engine.js?v=9"></script>
-  <script src="js/pieces.js?v=9"></script>
-  <script src="js/audio.js?v=9"></script>
-  <script src="js/puzzles.js?v=9"></script>
-  <script src="js/ai.js?v=9"></script>
-  <script src="js/app.js?v=9"></script>
+  <script src="js/lib/three.min.js?v=20"></script>
+  <script src="js/lib/GLTFLoader.js?v=20"></script>
+  <script src="js/lib/DRACOLoader.js?v=20"></script>
+  <script src="js/lib/SkeletonUtils.js?v=20"></script>
+  <script src="js/engine.js?v=20"></script>
+  <script src="js/pieces.js?v=20"></script>
+  <script src="js/audio.js?v=20"></script>
+  <script src="js/puzzles.js?v=20"></script>
+  <script src="js/ai.js?v=20"></script>
+  <script src="js/world3d.js?v=21"></script>
+  <script src="js/board3d.js?v=21"></script>
+  <script src="js/app.js?v=21"></script>
 </body>
 </html>

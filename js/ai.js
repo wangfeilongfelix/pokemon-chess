@@ -100,8 +100,9 @@
         }
       }
 
+      const homeRank = state.turn === 'w' ? 7 : 0;
       if (mv.piece.type === 'n' || mv.piece.type === 'b') {
-        if (mv.from.r === 0) score += 4;
+        if (mv.from.r === homeRank) score += 4;
       }
       if (mv.piece.type === 'p' && (mv.to.c === 3 || mv.to.c === 4)) {
         score += 3;

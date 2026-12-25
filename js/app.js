@@ -14,6 +14,7 @@
   const A = window.KidAudio;
   const Z = window.ChessPuzzles;
   const AI = window.GentleAI;
+  const B3D = window.ChessBoard3D || null;
 
   const STORAGE_KEY = 'pokechess_progress_v1';
 
@@ -48,6 +49,10 @@
   const app = {
     view: 'home', // 'home' | 'puzzle' | 'endgame' | 'battle'
     theme: 'pokemon',
+    boardMode: '3d', // '3d' | 'top3d' | '2d'
+    scene3d: 'meadow', // 'meadow' | 'snow' | 'rain' | 'beach' | 'prairie'
+    weather3d: 'sunny', // 'sunny' | 'wind' | 'rain' | 'snow'
+    board3DReady: false,
     progress: loadProgress(),
 
     // Puzzle state
@@ -67,7 +72,12 @@
 
     // Battle state
     battlePresetId: 'mini',
-    battleHistory: [],
+    battlePlayerColor: 'w', // 'w' (Ash White first) | 'b' (Cynthia Black second!)
+    battleTimeline: [],     // Read-only ply-by-ply history: [{ fen, lastMove, label }]
+    battleReviewIdx: 0,     // Current viewed ply index (strictly no undo!)
+    battleSessionId: 0,
+    liveCoachText: '',
+    liveCoachTitle: '',
     shieldEnabled: true,
     radarEnabled: true,
     pendingGuardMove: null, // shared confirmation move for battle blunder OR endgame blunder/stalemate
@@ -101,6 +111,10 @@
         checkins: Array.isArray(raw.checkins) ? raw.checkins : [], // ['YYYY-MM-DD', ...]
         dailyLog: raw.dailyLog || {}, // { 'YYYY-MM-DD': { puzzles, endgame, battleMoves, claimed } }
         theme: raw.theme || 'pokemon',
+        boardMode: raw.boardMode || '3d',
+        scene3d: raw.scene3d || 'meadow',
+        weather3d: raw.weather3d || 'sunny',
+        battlePlayerColor: raw.battlePlayerColor === 'b' ? 'b' : 'w',
       };
     } catch (_) {
       return {
@@ -111,6 +125,10 @@
         checkins: [],
         dailyLog: {},
         theme: 'pokemon',
+        boardMode: '3d',
+        scene3d: 'meadow',
+        weather3d: 'sunny',
+        battlePlayerColor: 'w',
       };
     }
   }
@@ -118,8 +136,44 @@
   function saveProgress() {
     try {
       app.progress.theme = app.theme;
+      app.progress.boardMode = app.boardMode;
+      app.progress.scene3d = app.scene3d;
+      app.progress.weather3d = app.weather3d;
+      app.progress.battlePlayerColor = app.battlePlayerColor;
       localStorage.setItem(STORAGE_KEY, JSON.stringify(app.progress));
     } catch (_) {}
+  }
+
+  function is3DMode() {
+    return app.board3DReady && (app.boardMode === '3d' || app.boardMode === 'top3d');
+  }
+
+  function getPlayerColor() {
+    return app.view === 'battle' ? app.battlePlayerColor : 'w';
+  }
+
+  function isBoardFlipped() {
+    return app.view === 'battle' && app.battlePlayerColor === 'b';
+  }
+
+  function isReviewingBattle() {
+    return app.view === 'battle' && app.battleTimeline.length > 0 && app.battleReviewIdx < app.battleTimeline.length - 1;
+  }
+
+  function getDisplayedState() {
+    if (isReviewingBattle()) {
+      const entry = app.battleTimeline[app.battleReviewIdx];
+      if (entry) return E.parseFEN(entry.fen);
+    }
+    return app.state;
+  }
+
+  function getDisplayedLastMove() {
+    if (isReviewingBattle()) {
+      const entry = app.battleTimeline[app.battleReviewIdx];
+      return entry ? entry.lastMove : null;
+    }
+    return app.lastMove;
   }
 
   function getTodayDaily() {
@@ -199,6 +253,11 @@
     worldGrid: $('world-grid'),
     homeSquadList: $('home-squad-list'),
 
+    boardFrame: $('board-frame'),
+    boardViewBar: $('board-view-bar'),
+    worldFxBar: $('world-fx-bar'),
+    btnResetCam: $('btn-reset-cam'),
+    board3dContainer: $('board3d-container'),
     board: $('chessboard'),
     overlay: $('board-overlay'),
     skillFxLayer: $('skill-fx-layer'),
@@ -219,9 +278,12 @@
     endgameClearBadge: $('endgame-clear-badge'),
 
     battleNav: $('battle-nav'),
+    btnSideW: $('btn-side-w'),
+    btnSideB: $('btn-side-b'),
     battlePresets: $('battle-presets'),
     btnToggleShield: $('btn-toggle-shield'),
     btnToggleRadar: $('btn-toggle-radar'),
+    microTip: $('micro-tip'),
 
     coachCard: $('coach-card'),
     coachAvatar: $('coach-avatar'),
@@ -249,7 +311,10 @@
     btnEgNext: $('btn-eg-next'),
 
     battleActions: $('battle-actions'),
-    btnUndo: $('btn-undo'),
+    battleReviewStatus: $('battle-review-status'),
+    btnReviewBack: $('btn-review-back'),
+    btnReviewForward: $('btn-review-forward'),
+    btnReviewLive: $('btn-review-live'),
     btnBattleReset: $('btn-battle-reset'),
 
     modalLevels: $('modal-levels'),
@@ -271,6 +336,28 @@
   // ==================== INITIALIZATION ====================
   function init() {
     app.theme = app.progress.theme || 'pokemon';
+    app.boardMode = app.progress.boardMode || '3d';
+    app.scene3d = app.progress.scene3d || 'meadow';
+    app.weather3d = app.progress.weather3d || 'sunny';
+    app.battlePlayerColor = app.progress.battlePlayerColor === 'b' ? 'b' : 'w';
+
+    if (B3D && B3D.isSupported() && el.board3dContainer) {
+      app.board3DReady = B3D.init(el.board3dContainer, {
+        onCameraOffsetChange: (rotated) => {
+          if (el.btnResetCam) {
+            el.btnResetCam.classList.toggle('hidden', !rotated || !is3DMode());
+          }
+        },
+      });
+    }
+    if (!app.board3DReady) {
+      app.boardMode = '2d';
+      if (el.boardViewBar) el.boardViewBar.classList.add('hidden');
+      if (el.worldFxBar) el.worldFxBar.classList.add('hidden');
+    } else {
+      B3D.setScene(app.scene3d, false);
+      B3D.setWeather(app.weather3d);
+    }
 
     const unlockOnce = () => {
       A.unlock();
@@ -281,15 +368,76 @@
     window.addEventListener('touchstart', unlockOnce, { passive: true });
 
     bindEvents();
+    applyBoardMode(app.boardMode, false);
+    updateWorldFxBar();
     updateTopBar();
     renderHome();
     showView('home');
+  }
+
+  function updateWorldFxBar() {
+    document.querySelectorAll('.fx-pill[data-scene]').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-scene') === app.scene3d);
+    });
+    document.querySelectorAll('.fx-pill[data-weather]').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-weather') === app.weather3d);
+    });
+  }
+
+  function applyScene3D(sceneId) {
+    if (!app.board3DReady || !B3D) return;
+    app.scene3d = sceneId;
+    app.weather3d = B3D.setScene(sceneId, true);
+    saveProgress();
+    updateWorldFxBar();
+  }
+
+  function applyWeather3D(weatherId) {
+    if (!app.board3DReady || !B3D) return;
+    app.weather3d = weatherId;
+    B3D.setWeather(weatherId);
+    saveProgress();
+    updateWorldFxBar();
+  }
+
+  function applyBoardMode(mode, shouldSave = true) {
+    if (!app.board3DReady) mode = '2d';
+    app.boardMode = mode;
+    if (shouldSave) saveProgress();
+
+    const use3D = is3DMode();
+    if (el.boardFrame) el.boardFrame.classList.toggle('mode-3d', use3D);
+    if (el.worldFxBar) el.worldFxBar.classList.toggle('hidden', !use3D);
+    if (el.board3dContainer) el.board3dContainer.classList.toggle('hidden', !use3D);
+    if (el.board) el.board.classList.toggle('hidden', use3D);
+    if (el.overlay) el.overlay.classList.toggle('hidden', use3D);
+    if (el.btnResetCam && !use3D) el.btnResetCam.classList.add('hidden');
+
+    document.querySelectorAll('.view-mode-btn[data-board-mode]').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-board-mode') === mode);
+    });
+
+    if (B3D && app.board3DReady) {
+      if (use3D) {
+        B3D.setCameraPreset(mode);
+        B3D.setVisible(app.view !== 'home');
+      } else {
+        B3D.clearDrag3D();
+        B3D.setVisible(false);
+      }
+    }
+
+    if (app.view !== 'home' && app.state) {
+      renderBoard();
+    }
   }
 
   function bindEvents() {
     el.btnHome.addEventListener('click', () => {
       A.playSelect();
       A.stopSpeech();
+      app.battleSessionId++;
+      app.aiThinking = false;
       showView('home');
       renderHome();
     });
@@ -362,7 +510,7 @@
     });
 
     el.coachCard.addEventListener('click', () => {
-      A.playPokemonVoice('w', 'q');
+      A.playPokemonVoice(getPlayerColor(), 'q');
     });
 
     // Puzzle navigation
@@ -442,7 +590,22 @@
       else startBattle(app.battlePresetId);
     });
 
-    // Battle controls
+    // Battle controls (Side Picker + Multi-step Read-Only Review, NO undo!)
+    if (el.btnSideW) {
+      el.btnSideW.addEventListener('click', () => {
+        if (app.battlePlayerColor === 'w') return;
+        A.playPokemonVoice('w', 'k');
+        startBattle(app.battlePresetId, 'w');
+      });
+    }
+    if (el.btnSideB) {
+      el.btnSideB.addEventListener('click', () => {
+        if (app.battlePlayerColor === 'b') return;
+        A.playPokemonVoice('b', 'k');
+        startBattle(app.battlePresetId, 'b');
+      });
+    }
+
     el.btnToggleShield.addEventListener('click', () => {
       A.playSelect();
       app.shieldEnabled = !app.shieldEnabled;
@@ -456,10 +619,18 @@
       renderBoard();
     });
 
-    el.btnUndo.addEventListener('click', undoBattleMove);
+    if (el.btnReviewBack) {
+      el.btnReviewBack.addEventListener('click', () => stepBattleReview(-1));
+    }
+    if (el.btnReviewForward) {
+      el.btnReviewForward.addEventListener('click', () => stepBattleReview(1));
+    }
+    if (el.btnReviewLive) {
+      el.btnReviewLive.addEventListener('click', jumpToLiveBattle);
+    }
     el.btnBattleReset.addEventListener('click', () => {
       A.playSelect();
-      startBattle(app.battlePresetId);
+      startBattle(app.battlePresetId, app.battlePlayerColor);
     });
 
     // Shared Blunder / Stalemate Guard Confirmation buttons
@@ -482,8 +653,41 @@
       else if (app.view === 'battle') commitBattleMove(mv);
     });
 
-    // Unified Pointer Events on Chessboard
+    // 3D / Pseudo-3D / 2D Board View Switcher
+    document.querySelectorAll('.view-mode-btn[data-board-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        A.playSelect();
+        applyBoardMode(btn.getAttribute('data-board-mode'), true);
+      });
+    });
+
+    if (el.btnResetCam) {
+      el.btnResetCam.addEventListener('click', () => {
+        A.playSelect();
+        if (B3D && app.board3DReady) B3D.resetCamera();
+      });
+    }
+
+    // 3D Scene Diorama & Dynamic Weather Switchers
+    document.querySelectorAll('.fx-pill[data-scene]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        A.playSelect();
+        applyScene3D(btn.getAttribute('data-scene'));
+      });
+    });
+
+    document.querySelectorAll('.fx-pill[data-weather]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        A.playSelect();
+        applyWeather3D(btn.getAttribute('data-weather'));
+      });
+    });
+
+    // Unified Pointer Events on both 2D Chessboard & 3D Arena Canvas
     el.board.addEventListener('pointerdown', onBoardPointerDown);
+    if (el.board3dContainer) {
+      el.board3dContainer.addEventListener('pointerdown', onBoardPointerDown);
+    }
     window.addEventListener('pointermove', onWindowPointerMove, { passive: false });
     window.addEventListener('pointerup', onWindowPointerUp);
     window.addEventListener('pointercancel', onWindowPointerCancel);
@@ -499,6 +703,11 @@
   }
 
   function showView(name) {
+    if (name !== 'battle') {
+      app.battleSessionId++;
+      app.aiThinking = false;
+      if (el.coachAvatar) el.coachAvatar.innerHTML = P.getPieceSVG('w', 'q', 'pokemon');
+    }
     app.view = name;
     el.viewHome.classList.toggle('hidden', name !== 'home');
     el.viewPlay.classList.toggle('hidden', name === 'home');
@@ -508,6 +717,9 @@
     el.endgameActions.classList.toggle('hidden', name !== 'endgame');
     el.battleNav.classList.toggle('hidden', name !== 'battle');
     el.battleActions.classList.toggle('hidden', name !== 'battle');
+    if (B3D && app.board3DReady) {
+      B3D.setVisible(name !== 'home' && is3DMode());
+    }
     updateTopBar();
   }
 
@@ -786,15 +998,22 @@
     if (!el.skillFxLayer) return skill;
     el.skillFxLayer.innerHTML = '';
 
-    const leftPct = (move.to.c + 0.5) * 12.5;
-    const topPct = (move.to.r + 0.5) * 12.5;
-    const burst = document.createElement('div');
-    burst.className = 'skill-burst';
-    burst.style.left = `${leftPct}%`;
-    burst.style.top = `${topPct}%`;
-    burst.style.setProperty('--fx-color', skill.color);
-    burst.innerHTML = `<span class="skill-burst-ring"></span><span class="skill-burst-emoji">${skill.emoji}</span>`;
-    el.skillFxLayer.appendChild(burst);
+    if (is3DMode() && B3D) {
+      B3D.playCaptureFX(move, skill);
+    } else {
+      const flipped = isBoardFlipped();
+      const dispC = flipped ? 7 - move.to.c : move.to.c;
+      const dispR = flipped ? 7 - move.to.r : move.to.r;
+      const leftPct = (dispC + 0.5) * 12.5;
+      const topPct = (dispR + 0.5) * 12.5;
+      const burst = document.createElement('div');
+      burst.className = 'skill-burst';
+      burst.style.left = `${leftPct}%`;
+      burst.style.top = `${topPct}%`;
+      burst.style.setProperty('--fx-color', skill.color);
+      burst.innerHTML = `<span class="skill-burst-ring"></span><span class="skill-burst-emoji">${skill.emoji}</span>`;
+      el.skillFxLayer.appendChild(burst);
+    }
 
     const banner = document.createElement('div');
     banner.className = 'skill-banner';
@@ -1024,23 +1243,33 @@
     const newStars = getTotalStars();
     const unlockedSticker = P.STICKERS.find((s) => s.starsNeeded > prevStars && s.starsNeeded <= newStars);
 
+    const capSkill = move.captured ? A.getCaptureSkill(move.piece.color, move.piece.type) : null;
     app.state = nextState;
-    app.lastMove = { from: move.from, to: move.to };
+    app.lastMove = {
+      from: move.from,
+      to: move.to,
+      color: move.piece.color,
+      pieceType: move.piece.type,
+      isOpponent: false,
+      isCapture: !!move.captured,
+      skillColor: capSkill ? capSkill.color : null,
+    };
     app.landedSq = move.to;
     app.selectedSq = null;
     app.legalTargets = [];
     app.puzzleSolved = true;
 
+    updateTopBar();
+    renderBoard();
+
     if (move.captured) {
       triggerCaptureSkillFX(move);
-      const delay = move.piece.color === 'w' && move.piece.type === 'q' ? 1600 : 850;
+      const delay = move.piece.color === 'w' && move.piece.type === 'q' ? 1600 : 950;
       setTimeout(() => A.playWin(), delay);
     } else {
       A.playWin();
     }
     launchConfetti();
-    updateTopBar();
-    renderBoard();
 
     const world = getCurrentWorld();
     const isLast = app.puzzleIdx === world.puzzles.length - 1;
@@ -1250,12 +1479,17 @@
       if (!kingMove) return;
 
       app.state = E.makeMove(app.state, kingMove);
-      app.lastMove = { from: kingMove.from, to: kingMove.to };
+      app.lastMove = { from: kingMove.from, to: kingMove.to, color: 'b', pieceType: 'k', isOpponent: true };
       app.landedSq = kingMove.to;
       app.endgameHistory.push(E.toFEN(app.state));
 
       if (kingMove.captured) A.playCapture();
-      else A.playMove();
+      else {
+        A.playMove();
+        if (app.theme === 'pokemon' && app.endgameMovesCount % 2 === 1) {
+          setTimeout(() => A.playPokemonVoice('b', 'k'), 120);
+        }
+      }
       renderBoard();
 
       if (E.isInsufficientMaterial(app.state.board)) {
@@ -1303,13 +1537,118 @@
     setCoach('已经退回上一步啦，重新想想怎么缩小包围圈！', '↩️ 悔步成功');
   }
 
-  // ==================== GENTLE BATTLE MODE ====================
-  function startBattle(presetId) {
+  // ==================== GENTLE BATTLE MODE (PLAY AS WHITE ASH OR BLACK CYNTHIA + READ-ONLY REPLAY!) ====================
+  function updateBattleSideUI() {
+    const isBlack = app.battlePlayerColor === 'b';
+    if (el.btnSideW) el.btnSideW.classList.toggle('active', !isBlack);
+    if (el.btnSideB) el.btnSideB.classList.toggle('active', isBlack);
+    if (el.coachAvatar) {
+      el.coachAvatar.innerHTML = P.getPieceSVG(isBlack ? 'b' : 'w', 'q', 'pokemon');
+    }
+    if (el.microTip) {
+      const oppTeam = isBlack ? '小智队' : '竹兰队';
+      el.microTip.textContent = `💡 小秘密：点一下${oppTeam}的宝可梦能看它的攻击范围；点「⏮️ 后退看」能一步步回看对手走法（不能悔棋哦）！`;
+    }
+  }
+
+  function updateBattleReviewUI() {
+    if (app.view !== 'battle') return;
+    const maxIdx = Math.max(0, app.battleTimeline.length - 1);
+    const curIdx = Math.min(app.battleReviewIdx, maxIdx);
+    const reviewing = curIdx < maxIdx;
+
+    if (el.btnReviewBack) el.btnReviewBack.disabled = curIdx <= 0;
+    if (el.btnReviewForward) el.btnReviewForward.disabled = !reviewing;
+    if (el.btnReviewLive) el.btnReviewLive.classList.toggle('hidden', !reviewing);
+
+    if (el.battleReviewStatus) {
+      el.battleReviewStatus.classList.toggle('reviewing', reviewing);
+      if (reviewing) {
+        const entry = app.battleTimeline[curIdx];
+        el.battleReviewStatus.textContent = `👀 回看第 ${curIdx} / ${maxIdx} 步：${entry ? entry.label : ''}（不可悔棋）`;
+      } else {
+        const latest = app.battleTimeline[maxIdx];
+        el.battleReviewStatus.textContent = maxIdx === 0
+          ? '📜 第 0 步 · 开局准备中（可随时后退复盘，不悔棋）'
+          : `📜 共走 ${maxIdx} 步 · 最新：${latest ? latest.label : ''}`;
+      }
+    }
+  }
+
+  function stepBattleReview(delta) {
+    if (app.view !== 'battle' || app.battleTimeline.length <= 1) return;
+    const maxIdx = app.battleTimeline.length - 1;
+    const nextIdx = Math.max(0, Math.min(maxIdx, app.battleReviewIdx + delta));
+    if (nextIdx === app.battleReviewIdx) {
+      A.playGentleBounce();
+      return;
+    }
+
+    A.playSelect();
+    app.battleReviewIdx = nextIdx;
+    app.selectedSq = null;
+    app.legalTargets = [];
+    app.enemyPreviewSq = null;
+    app.enemyPreviewTargets = [];
+    app.overlayArrows = [];
+
+    updateBattleReviewUI();
+    renderBoard();
+
+    if (nextIdx < maxIdx) {
+      const entry = app.battleTimeline[nextIdx];
+      const msg = nextIdx === 0
+        ? '👀 正在回看【开局初始阵型】！点「⏭️ 前进」可以一步步看后续每一步，点「⏩ 回到最新」继续下棋！'
+        : `👀 正在回看【第 ${nextIdx} / ${maxIdx} 步】：${entry.label}。可以继续点「⏮️ 后退看」或点「⏩ 回到最新」继续下棋（不能悔棋哦）！`;
+      setCoach(msg, '🔍 复盘回看中');
+    } else {
+      setCoach(app.liveCoachText || '已经回到当前最新局面啦，轮到你走棋！', app.liveCoachTitle || '⚔️ 温柔精灵对战');
+    }
+  }
+
+  function jumpToLiveBattle() {
+    if (app.view !== 'battle' || !isReviewingBattle()) return;
+    A.playSelect();
+    app.battleReviewIdx = app.battleTimeline.length - 1;
+    app.selectedSq = null;
+    app.legalTargets = [];
+    app.enemyPreviewSq = null;
+    app.enemyPreviewTargets = [];
+    app.overlayArrows = [];
+    updateBattleReviewUI();
+    renderBoard();
+    setCoach(app.liveCoachText || '回到当前最新局面啦！继续下棋吧！', app.liveCoachTitle || '⚔️ 温柔精灵对战');
+  }
+
+  function formatMoveLabel(move, plyNum) {
+    const team = move.piece.color === 'w' ? '小智的' : '竹兰的';
+    const name = P.getPokemonShort(move.piece.color, move.piece.type, app.theme);
+    const fromSq = E.rcToSq(move.from.r, move.from.c);
+    const toSq = E.rcToSq(move.to.r, move.to.c);
+    const capText = move.captured ? `吃${P.getPokemonShort(move.captured.color, move.captured.type, app.theme)}` : '';
+    return `第${plyNum}步 ${team}${name} ${fromSq}➔${toSq}${capText ? '（' + capText + '）' : ''}`;
+  }
+
+  function setLiveBattleCoach(text, title) {
+    app.liveCoachText = text;
+    app.liveCoachTitle = title;
+    if (!isReviewingBattle()) {
+      setCoach(text, title);
+    }
+  }
+
+  function startBattle(presetId, sideOverride) {
+    app.battleSessionId++;
     app.battlePresetId = presetId || 'mini';
+    if (sideOverride === 'w' || sideOverride === 'b') {
+      app.battlePlayerColor = sideOverride;
+      saveProgress();
+    }
     const preset = AI.PRESET_BATTLES.find((b) => b.id === app.battlePresetId) || AI.PRESET_BATTLES[0];
 
     app.state = E.parseFEN(preset.fen);
-    app.battleHistory = [E.toFEN(app.state)];
+    app.battleTimeline = [{ fen: E.toFEN(app.state), lastMove: null, label: '开局初始局面' }];
+    app.battleReviewIdx = 0;
     app.puzzleSolved = false;
     app.endgameOver = false;
     app.selectedSq = null;
@@ -1328,14 +1667,24 @@
     el.blunderCard.classList.add('hidden');
 
     renderBattlePresets();
+    updateBattleSideUI();
     updateBattleToggles();
     showView('battle');
+    updateBattleReviewUI();
     renderBoard();
 
-    setCoach(
-      `欢迎来到【${preset.name}】！你是白方精灵小队，先走第一步吧！如果有精灵快被白吃，护盾会温柔提醒你哦！`,
-      '⚔️ 温柔精灵对战'
-    );
+    if (app.battlePlayerColor === 'b') {
+      setLiveBattleCoach(
+        `欢迎来到【${preset.name}】！你现在操控🌙竹兰冠军黑方（后手），先看小智白方走第一步，注意看粉红色走棋轨迹哦！`,
+        '🌙 竹兰黑方后手练习'
+      );
+      scheduleBattleAIMove(780, true);
+    } else {
+      setLiveBattleCoach(
+        `欢迎来到【${preset.name}】！你现在操控☀️小智白方（先手），先走第一步吧！如果有精灵快被白吃，护盾会温柔提醒你哦！`,
+        '☀️ 小智白方先手对战'
+      );
+    }
   }
 
   function renderBattlePresets() {
@@ -1346,7 +1695,7 @@
       btn.textContent = preset.name;
       btn.addEventListener('click', () => {
         A.playSelect();
-        startBattle(preset.id);
+        startBattle(preset.id, app.battlePlayerColor);
       });
       el.battlePresets.appendChild(btn);
     }
@@ -1360,7 +1709,9 @@
   }
 
   function handleBattlePlayerMove(move) {
-    if (app.aiThinking || app.battleOver) return;
+    if (app.aiThinking || app.battleOver || isReviewingBattle()) return;
+    const myColor = app.battlePlayerColor;
+    const oppColor = E.opp(myColor);
 
     if (app.shieldEnabled) {
       const safety = E.analyzeMoveSafety(app.state, move);
@@ -1369,9 +1720,9 @@
         app.pendingGuardMove = move;
         app.selectedSq = null;
         app.legalTargets = [];
-        const movedName = P.getPokemonShort('w', move.piece.type, app.theme);
+        const movedName = P.getPokemonShort(myColor, move.piece.type, app.theme);
         const attName = safety.attacker
-          ? P.getPokemonShort('b', safety.attacker.piece.type, app.theme)
+          ? P.getPokemonShort(oppColor, safety.attacker.piece.type, app.theme)
           : '对手精灵';
 
         app.overlayArrows = [];
@@ -1383,7 +1734,7 @@
         const warnText = `等一下！如果把【${movedName}】走过去，对方的【${attName}】会把你白白吃掉哦！要换一步吗？`;
         el.blunderMsg.textContent = warnText;
         el.blunderCard.classList.remove('hidden');
-        setCoach(warnText, '🛡️ 防丢子小护盾');
+        setLiveBattleCoach(warnText, '🛡️ 防丢子小护盾');
         renderBoard();
         return;
       }
@@ -1393,6 +1744,11 @@
   }
 
   function commitBattleMove(move) {
+    const myColor = app.battlePlayerColor;
+    const oppColor = E.opp(myColor);
+    const myTeamName = myColor === 'w' ? '小智战队' : '竹兰冠军队';
+    const oppLeader = oppColor === 'w' ? '小智队长' : '竹兰冠军';
+
     app.overlayArrows = [];
     app.overlayMarks = [];
     app.enemyPreviewSq = null;
@@ -1400,27 +1756,45 @@
     app.selectedSq = null;
     app.legalTargets = [];
 
+    const capSkill = move.captured ? A.getCaptureSkill(move.piece.color, move.piece.type) : null;
     app.state = E.makeMove(app.state, move);
-    app.lastMove = { from: move.from, to: move.to };
+    const plyNum = app.battleTimeline.length;
+    const moveRecord = {
+      from: move.from,
+      to: move.to,
+      color: myColor,
+      pieceType: move.piece.type,
+      isOpponent: false,
+      isCapture: !!move.captured,
+      skillColor: capSkill ? capSkill.color : null,
+    };
+    app.lastMove = moveRecord;
     app.landedSq = move.to;
+    app.battleTimeline.push({
+      fen: E.toFEN(app.state),
+      lastMove: moveRecord,
+      label: formatMoveLabel(move, plyNum),
+    });
+    app.battleReviewIdx = app.battleTimeline.length - 1;
     recordDailyProgress('battleMoves', 1);
+
+    updateBattleReviewUI();
+    renderBoard();
 
     if (move.captured) triggerCaptureSkillFX(move);
     else A.playMove();
-
-    renderBoard();
 
     if (E.isCheckmate(app.state)) {
       app.battleOver = true;
       app.progress.battleWins += 1;
       recordDailyProgress('battleMoves', DAILY_TARGETS.battleMoves);
       updateTopBar();
-      const info = E.analyzeKingSurroundings(app.state, 'b');
+      const info = E.analyzeKingSurroundings(app.state, oppColor);
       if (info) {
         app.overlayMarks = info.squares
           .filter((sq) => {
             const occ = app.state.board[sq.r][sq.c];
-            return !(occ && occ.color === 'w');
+            return !(occ && occ.color === myColor);
           })
           .map((sq) => ({ r: sq.r, c: sq.c, type: 'lock' }));
         app.overlayMarks.push({ r: info.king.r, c: info.king.c, type: 'check' });
@@ -1433,7 +1807,7 @@
       el.winSub.textContent = '获得 2 颗冠军星星 ⭐⭐ · 📅 今日对战任务已完成 ✅';
       el.btnWinNext.textContent = '再战一局 ⚔️';
       el.winCard.classList.remove('hidden');
-      setCoach('太厉害啦！你把竹兰冠军将死了！恭喜小智战队赢得这盘宝可梦对战！', '🏆 冠军诞生');
+      setLiveBattleCoach(`太厉害啦！你把${oppLeader}将死了！恭喜${myTeamName}赢得这盘宝可梦对战！`, '🏆 冠军诞生');
       return;
     }
 
@@ -1443,41 +1817,93 @@
       el.winSub.textContent = '下得真稳，我们再来一局吧！';
       el.btnWinNext.textContent = '再战一局 ⚔️';
       el.winCard.classList.remove('hidden');
-      setCoach('这盘棋打成平手啦！下得很认真哦！', '🤝 平局');
+      setLiveBattleCoach('这盘棋打成平手啦！下得很认真哦！', '🤝 平局');
       return;
     }
 
     if (move.promotion) {
-      setCoach('哇！伊布冲到底线，召唤出超强王牌皮卡丘王后啦！', '✨ 超级升变');
+      const promoMsg = myColor === 'w'
+        ? '哇！伊布冲到底线，召唤出超强王牌皮卡丘王后啦！'
+        : '哇！可达鸭冲到底线，召唤出幻之宝可梦梦幻王后啦！';
+      setLiveBattleCoach(promoMsg, '✨ 超级升变');
     } else {
-      setCoach('轮到竹兰冠军思考啦...', '⚔️ 对手思考中');
+      setLiveBattleCoach(`轮到${oppLeader}思考啦...`, '⚔️ 对手思考中');
     }
 
-    const aiDelay = move.captured && move.piece.type === 'q' ? 1500 : move.captured ? 950 : 620;
+    const aiDelay = move.captured && move.piece.type === 'q' ? 1550 : move.captured ? 1050 : 720;
+    scheduleBattleAIMove(aiDelay, false);
+  }
+
+  function scheduleBattleAIMove(delayMs, isOpening = false) {
+    const sessionId = app.battleSessionId;
+    const myColor = app.battlePlayerColor;
+    const oppColor = E.opp(myColor);
+    const myLeader = myColor === 'w' ? '训练家小智' : '竹兰冠军';
+    const oppLeader = oppColor === 'w' ? '小智' : '竹兰';
+    const coachTitle = myColor === 'w' ? '皮卡丘小教练' : '梦幻小教练';
+
     app.aiThinking = true;
     setTimeout(() => {
-      if (app.view !== 'battle' || app.battleOver) return;
+      if (sessionId !== app.battleSessionId || app.view !== 'battle' || app.battleOver) return;
       const aiMove = AI.chooseGentleMove(E, app.state, 'gentle');
       app.aiThinking = false;
       if (!aiMove) return;
 
+      const wasAtLive = !isReviewingBattle();
+      const capSkill = aiMove.captured ? A.getCaptureSkill(aiMove.piece.color, aiMove.piece.type) : null;
       app.state = E.makeMove(app.state, aiMove);
-      app.lastMove = { from: aiMove.from, to: aiMove.to };
-      app.landedSq = aiMove.to;
-      app.battleHistory.push(E.toFEN(app.state));
+      const plyNum = app.battleTimeline.length;
+      const moveRecord = {
+        from: aiMove.from,
+        to: aiMove.to,
+        color: oppColor,
+        pieceType: aiMove.piece.type,
+        isOpponent: true,
+        isCapture: !!aiMove.captured,
+        skillColor: capSkill ? capSkill.color : null,
+      };
+      app.lastMove = moveRecord;
+      app.battleTimeline.push({
+        fen: E.toFEN(app.state),
+        lastMove: moveRecord,
+        label: formatMoveLabel(aiMove, plyNum),
+      });
 
-      if (aiMove.captured) triggerCaptureSkillFX(aiMove);
-      else A.playMove();
+      if (wasAtLive) {
+        app.battleReviewIdx = app.battleTimeline.length - 1;
+        app.landedSq = aiMove.to;
+      }
+
+      updateBattleReviewUI();
       renderBoard();
+
+      // Opponent Pokémon sound interaction on EVERY move (both capture & non-capture!)
+      if (aiMove.captured) {
+        triggerCaptureSkillFX(aiMove);
+      } else {
+        A.playMove();
+        if (app.theme === 'pokemon') {
+          setTimeout(() => {
+            if (sessionId === app.battleSessionId && app.view === 'battle') {
+              A.playPokemonVoice(aiMove.piece.color, aiMove.piece.type);
+            }
+          }, 120);
+        }
+      }
+
+      const oppMovedName = P.getPokemonShort(oppColor, aiMove.piece.type, app.theme);
+      const fromSqStr = E.rcToSq(aiMove.from.r, aiMove.from.c);
+      const toSqStr = E.rcToSq(aiMove.to.r, aiMove.to.c);
+      const oppMoveLead = `${oppLeader}派【${oppMovedName}】从 ${fromSqStr} 走到 ${toSqStr} 啦！`;
 
       if (E.isCheckmate(app.state)) {
         app.battleOver = true;
         A.playGentleBounce();
         el.winHeadline.textContent = '💛 哎呀，这局对手将死啦！';
-        el.winSub.textContent = '没关系，点「悔一步」或者再来一局赢回来！';
+        el.winSub.textContent = '可以点「⏮️ 后退看」复盘对手怎么走的，然后新开一局赢回来！';
         el.btnWinNext.textContent = '再来一局 ⚔️';
         el.winCard.classList.remove('hidden');
-        setCoach('哎呀，训练家小智被困住啦！没关系，我们可以悔一步试试别的走法，或者再来一局！', '💛 加油哦');
+        setLiveBattleCoach(`哎呀，${myLeader}被困住啦！可以点「⏮️ 后退看」回顾刚才几步，然后新开一局赢回来！`, '💛 加油哦');
         return;
       }
 
@@ -1487,68 +1913,56 @@
         el.winSub.textContent = '再来一局挑战吧！';
         el.btnWinNext.textContent = '再战一局 ⚔️';
         el.winCard.classList.remove('hidden');
-        setCoach('这盘棋和棋啦，下得真棒！', '🤝 平局');
+        setLiveBattleCoach('这盘棋和棋啦，下得真棒！', '🤝 平局');
         return;
       }
 
-      if (E.isInCheck(app.state.board, 'w')) {
-        setCoach('小心哦！训练家小智被将军啦！快逃跑、挡住或者吃掉对方！', '⚠️ 将军警报');
+      if (E.isInCheck(app.state.board, myColor)) {
+        setLiveBattleCoach(`${oppMoveLead}小心哦，${myLeader}被将军啦！快逃跑、挡住或者吃掉对方！`, '⚠️ 将军警报');
       } else {
-        const vuln = E.findVulnerablePieces(app.state.board, 'w');
+        const vuln = E.findVulnerablePieces(app.state.board, myColor);
         if (app.radarEnabled && vuln.length > 0 && vuln[0].lossEstimate >= 3) {
-          const vicName = P.getPokemonShort('w', vuln[0].piece.type, app.theme);
-          setCoach(`轮到你啦！雷达发现你的【${vicName}】亮红灯有危险哦，先看一看再走！`, '📡 危险雷达');
+          const vicName = P.getPokemonShort(myColor, vuln[0].piece.type, app.theme);
+          setLiveBattleCoach(`${oppMoveLead}雷达发现你的【${vicName}】亮红灯有危险哦，先看一看再走！`, '📡 危险雷达');
         } else {
-          const freeBlack = E.findVulnerablePieces(app.state.board, 'b');
-          if (freeBlack.length > 0 && freeBlack[0].lossEstimate >= 3) {
-            setCoach('轮到你啦！仔细扫视一下棋盘，好像有对手的精灵落单了哦！', '皮卡丘小教练');
+          const freeOpp = E.findVulnerablePieces(app.state.board, oppColor);
+          if (!isOpening && freeOpp.length > 0 && freeOpp[0].lossEstimate >= 3) {
+            setLiveBattleCoach(`${oppMoveLead}轮到你啦，仔细看看好像有对手的精灵落单了哦！`, coachTitle);
           } else {
-            setCoach('轮到你走棋啦！想想哪只精灵伙伴想出动？', '皮卡丘小教练');
+            setLiveBattleCoach(`${oppMoveLead}沿着粉色轨迹看清了吗？轮到你走棋啦！`, coachTitle);
           }
         }
       }
-    }, aiDelay);
-  }
-
-  function undoBattleMove() {
-    if (app.aiThinking) return;
-    if (app.battleHistory.length <= 1) {
-      A.playGentleBounce();
-      setCoach('已经是开局第一步啦！', '皮卡丘小教练');
-      return;
-    }
-    A.playSelect();
-    app.battleHistory.pop();
-    const prevFen = app.battleHistory[app.battleHistory.length - 1];
-    app.state = E.parseFEN(prevFen);
-    app.battleOver = false;
-    app.pendingGuardMove = null;
-    app.selectedSq = null;
-    app.legalTargets = [];
-    app.lastMove = null;
-    app.overlayArrows = [];
-    app.overlayMarks = [];
-    el.winCard.classList.add('hidden');
-    el.blunderCard.classList.add('hidden');
-    renderBoard();
-    setCoach('好啦，已经帮你退回上一步，重新想想怎么走最棒！', '↩️ 悔棋成功');
+    }, delayMs);
   }
 
   // ==================== BOARD INTERACTION (TAP + iPad DRAG) ====================
-  function getSquareFromPoint(clientX, clientY) {
+  function getSquareFromPoint(clientX, clientY, opts = {}) {
+    if (is3DMode() && B3D) {
+      return B3D.getSquareFromClientPoint(clientX, clientY, {
+        planeOnly: !!opts.planeOnly,
+        selectedSq: app.selectedSq,
+        legalTargets: app.legalTargets,
+      });
+    }
     const rect = el.board.getBoundingClientRect();
     const x = clientX - rect.left;
     const y = clientY - rect.top;
     if (x < 0 || y < 0 || x >= rect.width || y >= rect.height) return null;
-    const c = Math.floor((x / rect.width) * 8);
-    const r = Math.floor((y / rect.height) * 8);
-    if (r < 0 || r > 7 || c < 0 || c > 7) return null;
-    return { r, c };
+    const dc = Math.floor((x / rect.width) * 8);
+    const dr = Math.floor((y / rect.height) * 8);
+    if (dr < 0 || dr > 7 || dc < 0 || dc > 7) return null;
+    const flipped = isBoardFlipped();
+    return {
+      r: flipped ? 7 - dr : dr,
+      c: flipped ? 7 - dc : dc,
+    };
   }
 
   function selectSquare(r, c, playAudio = true) {
+    const myColor = getPlayerColor();
     const piece = app.state.board[r][c];
-    if (!piece || piece.color !== 'w') return false;
+    if (!piece || piece.color !== myColor) return false;
     app.selectedSq = { r, c };
     app.enemyPreviewSq = null;
     app.enemyPreviewTargets = [];
@@ -1562,8 +1976,9 @@
   }
 
   function previewEnemyPiece(r, c) {
+    const oppColor = E.opp(getPlayerColor());
     const piece = app.state.board[r][c];
-    if (!piece || piece.color !== 'b') return;
+    if (!piece || piece.color !== oppColor) return;
     app.selectedSq = null;
     app.legalTargets = [];
 
@@ -1575,8 +1990,8 @@
     }
 
     app.enemyPreviewSq = { r, c };
-    const tempBlackState = { ...app.state, turn: 'b' };
-    const enemyMoves = E.getLegalMovesFrom(tempBlackState, r, c);
+    const tempOppState = { ...app.state, turn: oppColor };
+    const enemyMoves = E.getLegalMovesFrom(tempOppState, r, c);
     const seen = new Set();
     app.enemyPreviewTargets = [];
     for (const mv of enemyMoves) {
@@ -1587,10 +2002,10 @@
       }
     }
 
-    const name = P.getPokemonName('b', piece.type, app.theme);
-    const info = P.POKEMON_INFO.b[piece.type];
+    const name = P.getPokemonName(oppColor, piece.type, app.theme);
+    const info = P.POKEMON_INFO[oppColor][piece.type];
     setCoach(`紫色亮起来的格子是【${name}】能走到的地方喔！${info.moveTip}`, '👀 精灵透视眼');
-    if (app.theme === 'pokemon') A.playPokemonVoice('b', piece.type);
+    if (app.theme === 'pokemon') A.playPokemonVoice(oppColor, piece.type);
     else A.playSelect();
     renderBoard();
   }
@@ -1606,11 +2021,22 @@
   }
 
   function onBoardPointerDown(ev) {
+    if (ev.button !== undefined && ev.button !== 0) return;
     if (!app.state || app.aiThinking || app.pendingGuardMove) return;
     if (app.view === 'puzzle' && app.puzzleSolved) return;
     if (app.view === 'endgame' && app.endgameOver) return;
     if (app.view === 'battle' && app.battleOver) return;
-    if (app.state.turn !== 'w') return;
+
+    // Strictly block moving/undoing while stepping back through battle history!
+    if (isReviewingBattle()) {
+      A.playGentleBounce();
+      setCoach('👀 现在正在回看历史走法哦，不能在这里悔棋！点绿色按钮「⏩ 回到当前最新局面继续下棋」就能继续啦！', '🔍 回看模式（不可悔棋）');
+      return;
+    }
+
+    const myColor = getPlayerColor();
+    const oppColor = E.opp(myColor);
+    if (app.state.turn !== myColor) return;
 
     const sq = getSquareFromPoint(ev.clientX, ev.clientY);
     if (!sq) return;
@@ -1626,7 +2052,7 @@
       }
     }
 
-    if (clickedPiece && clickedPiece.color === 'w') {
+    if (clickedPiece && clickedPiece.color === myColor) {
       ev.preventDefault();
       const wasAlreadySelected = app.selectedSq && app.selectedSq.r === sq.r && app.selectedSq.c === sq.c;
       selectSquare(sq.r, sq.c, !wasAlreadySelected);
@@ -1643,7 +2069,7 @@
       return;
     }
 
-    if (clickedPiece && clickedPiece.color === 'b') {
+    if (clickedPiece && clickedPiece.color === oppColor) {
       ev.preventDefault();
       previewEnemyPiece(sq.r, sq.c);
       return;
@@ -1663,15 +2089,21 @@
 
     if (!app.drag.active && Math.hypot(dx, dy) > 10) {
       app.drag.active = true;
-      el.dragGhost.innerHTML = P.getPieceSVG(app.drag.piece.color, app.drag.piece.type, app.theme);
-      el.dragGhost.classList.remove('hidden');
-      renderBoard();
+      if (!is3DMode()) {
+        el.dragGhost.innerHTML = P.getPieceSVG(app.drag.piece.color, app.drag.piece.type, app.theme);
+        el.dragGhost.classList.remove('hidden');
+        renderBoard();
+      }
     }
 
     if (app.drag.active) {
       ev.preventDefault();
-      el.dragGhost.style.left = `${ev.clientX}px`;
-      el.dragGhost.style.top = `${ev.clientY}px`;
+      if (is3DMode() && B3D) {
+        B3D.updateDrag3D(app.drag.from, ev.clientX, ev.clientY, app.legalTargets);
+      } else {
+        el.dragGhost.style.left = `${ev.clientX}px`;
+        el.dragGhost.style.top = `${ev.clientY}px`;
+      }
     }
   }
 
@@ -1680,9 +2112,10 @@
     const drag = app.drag;
     app.drag = null;
     el.dragGhost.classList.add('hidden');
+    if (B3D && app.board3DReady) B3D.clearDrag3D();
 
     if (drag.active) {
-      const dropSq = getSquareFromPoint(ev.clientX, ev.clientY);
+      const dropSq = getSquareFromPoint(ev.clientX, ev.clientY, { planeOnly: true });
       if (dropSq && (dropSq.r !== drag.from.r || dropSq.c !== drag.from.c)) {
         const mv = findTargetMove(dropSq.r, dropSq.c);
         if (mv) {
@@ -1702,30 +2135,38 @@
     if (!app.drag) return;
     app.drag = null;
     el.dragGhost.classList.add('hidden');
+    if (B3D && app.board3DReady) B3D.clearDrag3D();
     renderBoard();
   }
 
   // ==================== BOARD RENDERING ====================
   function renderBoard() {
-    if (!app.state) return;
+    const viewState = getDisplayedState();
+    if (!viewState) return;
+    const reviewing = isReviewingBattle();
+    const flipped = isBoardFlipped();
+    const myColor = getPlayerColor();
+    const activeLastMove = getDisplayedLastMove();
 
     const legalEmptySet = new Set();
     const legalCapSet = new Set();
-    for (const mv of app.legalTargets) {
-      const k = `${mv.to.r},${mv.to.c}`;
-      if (mv.captured) legalCapSet.add(k);
-      else legalEmptySet.add(k);
+    if (!reviewing) {
+      for (const mv of app.legalTargets) {
+        const k = `${mv.to.r},${mv.to.c}`;
+        if (mv.captured) legalCapSet.add(k);
+        else legalEmptySet.add(k);
+      }
     }
 
-    const enemyRangeSet = new Set(app.enemyPreviewTargets.map((t) => `${t.r},${t.c}`));
-    const escapeSet = new Set(app.escapeHighlightSqs.map((t) => `${t.r},${t.c}`));
+    const enemyRangeSet = reviewing ? new Set() : new Set(app.enemyPreviewTargets.map((t) => `${t.r},${t.c}`));
+    const escapeSet = reviewing ? new Set() : new Set(app.escapeHighlightSqs.map((t) => `${t.r},${t.c}`));
 
     // Visual Cut-Off Fence in Endgame Mode (shows every square controlled by White's Rooks/Queen!)
     const fenceSet = new Set();
     if (app.view === 'endgame' && app.endgameFenceEnabled && !app.endgameOver) {
       for (let r = 0; r < 8; r++) {
         for (let c = 0; c < 8; c++) {
-          const att = E.getAttackers(app.state.board, r, c, 'w');
+          const att = E.getAttackers(viewState.board, r, c, 'w');
           if (att.some((a) => a.piece.type === 'r' || a.piece.type === 'q')) {
             fenceSet.add(`${r},${c}`);
           }
@@ -1735,16 +2176,17 @@
 
     const dangerSet = new Set();
     if (
+      !reviewing &&
       ((app.view === 'battle' && app.radarEnabled && !app.battleOver) ||
         (app.view === 'endgame' && app.endgameGuardEnabled && !app.endgameOver)) &&
-      app.state.turn === 'w'
+      viewState.turn === myColor
     ) {
-      const vuln = E.findVulnerablePieces(app.state.board, 'w');
+      const vuln = E.findVulnerablePieces(viewState.board, myColor);
       for (const v of vuln) {
         if (v.lossEstimate >= 2) dangerSet.add(`${v.r},${v.c}`);
       }
-      if (E.isInCheck(app.state.board, 'w')) {
-        const k = E.findKing(app.state.board, 'w');
+      if (E.isInCheck(viewState.board, myColor)) {
+        const k = E.findKing(viewState.board, myColor);
         if (k) dangerSet.add(`${k.r},${k.c}`);
       }
     }
@@ -1761,11 +2203,38 @@
       }
     }
 
+    if (is3DMode() && B3D) {
+      B3D.render({
+        board: viewState.board,
+        theme: app.theme,
+        flipped,
+        isReviewing: reviewing,
+        selectedSq: reviewing ? null : app.selectedSq,
+        legalEmptySet,
+        legalCapSet,
+        enemyRangeSet,
+        escapeSet,
+        fenceSet,
+        dangerSet,
+        hintFromKey,
+        hintToKey,
+        lastMove: activeLastMove,
+        wrongSq: reviewing ? null : app.wrongSq,
+        landedSq: app.landedSq,
+        overlayArrows: reviewing ? [] : app.overlayArrows,
+        overlayMarks: reviewing ? [] : app.overlayMarks,
+      });
+      app.landedSq = null;
+      return;
+    }
+
     const files = 'abcdefgh';
     el.board.innerHTML = '';
 
-    for (let r = 0; r < 8; r++) {
-      for (let c = 0; c < 8; c++) {
+    for (let dr = 0; dr < 8; dr++) {
+      for (let dc = 0; dc < 8; dc++) {
+        const r = flipped ? 7 - dr : dr;
+        const c = flipped ? 7 - dc : dc;
         const key = `${r},${c}`;
         const sqDiv = document.createElement('div');
         const isLight = (r + c) % 2 === 0;
@@ -1773,13 +2242,13 @@
 
         if (fenceSet.has(key)) cls += ' fence-glow';
         if (
-          app.lastMove &&
-          ((app.lastMove.from.r === r && app.lastMove.from.c === c) ||
-            (app.lastMove.to.r === r && app.lastMove.to.c === c))
+          activeLastMove &&
+          ((activeLastMove.from.r === r && activeLastMove.from.c === c) ||
+            (activeLastMove.to.r === r && activeLastMove.to.c === c))
         ) {
-          cls += ' last-move';
+          cls += activeLastMove.isOpponent ? ' last-move-opp' : ' last-move';
         }
-        if (app.selectedSq && app.selectedSq.r === r && app.selectedSq.c === c) cls += ' selected';
+        if (!reviewing && app.selectedSq && app.selectedSq.r === r && app.selectedSq.c === c) cls += ' selected';
         if (hintFromKey === key) cls += ' hint-from';
         if (hintToKey === key) cls += ' hint-to';
         if (enemyRangeSet.has(key)) cls += ' enemy-range';
@@ -1790,27 +2259,27 @@
 
         sqDiv.className = cls;
 
-        if (c === 0) {
+        if (dc === 0) {
           const rankSpan = document.createElement('span');
           rankSpan.className = 'coord-rank';
           rankSpan.textContent = String(8 - r);
           sqDiv.appendChild(rankSpan);
         }
-        if (r === 7) {
+        if (dr === 7) {
           const fileSpan = document.createElement('span');
           fileSpan.className = 'coord-file';
           fileSpan.textContent = files[c];
           sqDiv.appendChild(fileSpan);
         }
 
-        const piece = app.state.board[r][c];
+        const piece = viewState.board[r][c];
         if (piece) {
           const wrap = document.createElement('div');
           wrap.className = 'piece-wrap';
           if (app.drag && app.drag.active && app.drag.from.r === r && app.drag.from.c === c) {
             wrap.classList.add('dragging-origin');
           }
-          if (app.wrongSq && app.wrongSq.r === r && app.wrongSq.c === c) {
+          if (!reviewing && app.wrongSq && app.wrongSq.r === r && app.wrongSq.c === c) {
             wrap.classList.add('bounce-wrong');
           }
           if (app.landedSq && app.landedSq.r === r && app.landedSq.c === c) {
@@ -1832,10 +2301,10 @@
     }
 
     app.landedSq = null;
-    renderOverlaySVG();
+    renderOverlaySVG(activeLastMove, flipped, reviewing);
   }
 
-  function renderOverlaySVG() {
+  function renderOverlaySVG(activeLastMove, flipped, reviewing) {
     const parts = [];
     parts.push(`
       <defs>
@@ -1845,45 +2314,72 @@
         <marker id="arrow-red" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
           <path d="M 0 1 L 10 5 L 0 9 z" fill="#ff4d6d" />
         </marker>
+        <marker id="arrow-rose" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#ff4d8d" />
+        </marker>
         <marker id="arrow-blue" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
           <path d="M 0 1 L 10 5 L 0 9 z" fill="#3b9ae1" />
         </marker>
       </defs>
     `);
 
-    for (const ar of app.overlayArrows) {
-      const x1 = ar.from.c * 100 + 50;
-      const y1 = ar.from.r * 100 + 50;
-      const x2 = ar.to.c * 100 + 50;
-      const y2 = ar.to.r * 100 + 50;
-      const dx = x2 - x1;
-      const dy = y2 - y1;
+    const toCoord = (rc) => {
+      const dr = flipped ? 7 - rc.r : rc.r;
+      const dc = flipped ? 7 - rc.c : rc.c;
+      return { x: dc * 100 + 50, y: dr * 100 + 50 };
+    };
+
+    // Always draw crisp persistent trajectory arrow for the last move in 2D mode too!
+    if (activeLastMove && activeLastMove.from && activeLastMove.to) {
+      const p1 = toCoord(activeLastMove.from);
+      const p2 = toCoord(activeLastMove.to);
+      const dx = p2.x - p1.x;
+      const dy = p2.y - p1.y;
       const len = Math.hypot(dx, dy) || 1;
-      const tx = x2 - (dx / len) * 20;
-      const ty = y2 - (dy / len) * 20;
-      const markerId = ar.color === '#ff4d6d' ? 'arrow-red' : ar.color === '#3b9ae1' ? 'arrow-blue' : 'arrow-gold';
-      const dash = ar.dashed ? 'stroke-dasharray="16 10"' : '';
+      const tx = p2.x - (dx / len) * 26;
+      const ty = p2.y - (dy / len) * 26;
+      const col = activeLastMove.isOpponent ? '#ff4d8d' : '#ffb703';
+      const mkId = activeLastMove.isOpponent ? 'arrow-rose' : 'arrow-gold';
       parts.push(`
-        <line x1="${x1}" y1="${y1}" x2="${tx}" y2="${ty}"
-          stroke="${ar.color}" stroke-width="14" stroke-linecap="round"
-          ${dash} opacity="0.88" marker-end="url(#${markerId})" />
+        <circle cx="${p1.x}" cy="${p1.y}" r="14" fill="${col}" opacity="0.65" />
+        <line x1="${p1.x}" y1="${p1.y}" x2="${tx}" y2="${ty}"
+          stroke="${col}" stroke-width="10" stroke-linecap="round"
+          stroke-dasharray="14 10" opacity="0.78" marker-end="url(#${mkId})" />
       `);
     }
 
-    for (const mk of app.overlayMarks) {
-      const cx = mk.c * 100 + 50;
-      const cy = mk.r * 100 + 50;
-      if (mk.type === 'lock') {
+    if (!reviewing) {
+      for (const ar of app.overlayArrows) {
+        const p1 = toCoord(ar.from);
+        const p2 = toCoord(ar.to);
+        const dx = p2.x - p1.x;
+        const dy = p2.y - p1.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const tx = p2.x - (dx / len) * 20;
+        const ty = p2.y - (dy / len) * 20;
+        const markerId = ar.color === '#ff4d6d' ? 'arrow-red' : ar.color === '#3b9ae1' ? 'arrow-blue' : 'arrow-gold';
+        const dash = ar.dashed ? 'stroke-dasharray="16 10"' : '';
         parts.push(`
-          <g transform="translate(${cx}, ${cy})">
-            <circle cx="0" cy="0" r="24" fill="rgba(255, 183, 3, 0.85)" stroke="#fff" stroke-width="4" />
-            <text x="0" y="9" text-anchor="middle" font-size="26" font-weight="bold" fill="#fff">✕</text>
-          </g>
+          <line x1="${p1.x}" y1="${p1.y}" x2="${tx}" y2="${ty}"
+            stroke="${ar.color}" stroke-width="14" stroke-linecap="round"
+            ${dash} opacity="0.88" marker-end="url(#${markerId})" />
         `);
-      } else if (mk.type === 'check') {
-        parts.push(`
-          <circle cx="${cx}" cy="${cy}" r="44" fill="none" stroke="#ff3b5c" stroke-width="8" stroke-dasharray="12 8" />
-        `);
+      }
+
+      for (const mk of app.overlayMarks) {
+        const p = toCoord(mk);
+        if (mk.type === 'lock') {
+          parts.push(`
+            <g transform="translate(${p.x}, ${p.y})">
+              <circle cx="0" cy="0" r="24" fill="rgba(255, 183, 3, 0.85)" stroke="#fff" stroke-width="4" />
+              <text x="0" y="9" text-anchor="middle" font-size="26" font-weight="bold" fill="#fff">✕</text>
+            </g>
+          `);
+        } else if (mk.type === 'check') {
+          parts.push(`
+            <circle cx="${p.x}" cy="${p.y}" r="44" fill="none" stroke="#ff3b5c" stroke-width="8" stroke-dasharray="12 8" />
+          `);
+        }
       }
     }
 
