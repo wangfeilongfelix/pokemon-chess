@@ -266,11 +266,27 @@
   </div>
 
   <script>
-    const VER = 'v41';
+    const VER = 'v42';
     let currentAudio = null;
     let currentCardEl = null;
 
     const GROUPS = [
+      {
+        id: 'w_k',
+        name: '小智（白方·国王）🆕 已换中文官方原配！',
+        avatar: 'assets/w_k.png',
+        team: 'white',
+        note: '全部换成给小智配音 23 年的官方中文配音老师（汪世玮）录音棚纯净干音（零背景音乐、无日语）：',
+        oldClip: { label: '原日语版（对比）', url: 'sounds/sfx/ash_1.mp3', vol: 0.78 },
+        clips: [
+          { id: 'ash_cn_1', label: '① 官方中文：「这也是我们的节奏哦！」⭐（已启用）', dur: '2.0s', desc: '录音棚零杂音原声，阳光元气，超贴合下棋节奏', url: 'sounds/audition/ash_cn_1.mp3', vol: 0.84, rec: true },
+          { id: 'ash_cn_2', label: '② 官方中文：「用尽全力决胜负吧！」⭐（已启用）', dur: '1.8s', desc: '录音棚零杂音原声，对战气势满满', url: 'sounds/audition/ash_cn_2.mp3', vol: 0.84, rec: true },
+          { id: 'ash_cn_3', label: '③ 官方中文：「接招吧！」⭐（已启用）', dur: '0.8s', desc: '录音棚零杂音超短干脆台词，走棋不拖沓', url: 'sounds/audition/ash_cn_3.mp3', vol: 0.84, rec: true },
+          { id: 'ash_cn_4', label: '④ 官方中文：「我们，是不会输的！」⭐（已启用）', dur: '2.2s', desc: '录音棚零杂音原声，温柔鼓励不放弃', url: 'sounds/audition/ash_cn_4.mp3', vol: 0.84, rec: true },
+          { id: 'ash_cn_choose', label: '⑤ 动画原声：「就决定是你了！」（备选）', dur: '1.5s', desc: '最经典招牌台词（带一点动画出场音效）', url: 'sounds/audition/ash_cn_choose.mp3', vol: 0.80, rec: false },
+          { id: 'ash_cn_pika10w', label: '⑥ 官方中文：「皮卡丘！就这样使用十万伏特！」（备选）', dur: '2.8s', desc: '录音棚零杂音原声，超热血名台词', url: 'sounds/audition/ash_cn_pika10w.mp3', vol: 0.82, rec: false }
+        ]
+      },
       {
         id: 'w_n',
         name: '甲贺忍蛙（白方·小马）🆕 刚换超可爱小蛙音！',
@@ -354,7 +370,6 @@
       { name: '谜拟Q（保留原声）', sub: '原声已确认', avatar: 'assets/b_n.png', urls: ['sounds/sfx/mimikyu_1.mp3'], vol: 0.78 },
       { name: '梦幻（保留原声）', sub: '4条原声随机', avatar: 'assets/b_q.png', urls: ['sounds/sfx/mew_1.mp3','sounds/sfx/mew_2.mp3','sounds/sfx/mew_3.mp3','sounds/sfx/mew_4.mp3'], vol: 0.88 },
       { name: '可达鸭（当前）', sub: '可爱短音“呱！”', avatar: 'assets/b_p.png', urls: ['sounds/sfx/psyduck_1.mp3'], vol: 0.86 },
-      { name: '小智（当前）', sub: '3条原声随机', avatar: 'assets/w_k.png', urls: ['sounds/sfx/ash_1.mp3','sounds/sfx/ash_2.mp3','sounds/sfx/ash_3.mp3'], vol: 0.86 },
       { name: '竹兰（当前）', sub: '2条原声随机', avatar: 'assets/b_k.png', urls: ['sounds/sfx/cynthia_1.mp3','sounds/sfx/cynthia_2.mp3'], vol: 0.86 }
     ];
 

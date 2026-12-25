@@ -8,7 +8,7 @@
  *   w_r (小火龙): charmander_cute_1..3.mp3 (3 short cute Chinese/Japanese anime cries!)
  *   w_b (妙蛙种子): bulbasaur_cute_1..2.mp3 (2 short cute anime "达内达内!" cries!)
  *   w_n (甲贺忍蛙): greninja_cute_1..4.mp3 (4 super-cute soft baby rain-frog chirps, replaced harsh game cry!)
- *   w_k (小智):   clean bright hero chime + pokeball capture pop!
+ *   w_k (小智):   ash_cn_1..4.mp3 (official Mandarin VA 汪世玮 studio dry-mic Chinese voice lines!)
  *
  * Black Team (竹兰队):
  *   b_q (梦幻):     4 random real Japanese Mew cries!
@@ -21,7 +21,7 @@
 (function (root) {
   'use strict';
 
-  const VER = 'v41';
+  const VER = 'v42';
   let audioCtx = null;
   let soundEnabled = true;
   let unlocked = false;
@@ -32,9 +32,10 @@
 
   const VOICE_POOLS = {
     w_k: [
-      { url: `sounds/sfx/ash_1.mp3?${VER}`, volume: 0.9 },
-      { url: `sounds/sfx/ash_2.mp3?${VER}`, volume: 0.9 },
-      { url: `sounds/sfx/ash_3.mp3?${VER}`, volume: 0.9 },
+      { url: `sounds/sfx/ash_cn_1.mp3?${VER}`, volume: 0.84 },
+      { url: `sounds/sfx/ash_cn_2.mp3?${VER}`, volume: 0.84 },
+      { url: `sounds/sfx/ash_cn_3.mp3?${VER}`, volume: 0.84 },
+      { url: `sounds/sfx/ash_cn_4.mp3?${VER}`, volume: 0.84 },
     ],
     w_q: [
       { url: `sounds/sfx/pika_tap_1.mp3?${VER}`, volume: 0.92 },
