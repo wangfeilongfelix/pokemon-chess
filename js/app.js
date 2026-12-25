@@ -405,6 +405,7 @@
 
     modalLevels: $('modal-levels'),
     modalLevelsTitle: $('modal-levels-title'),
+    levelsFilterBar: $('levels-filter-bar'),
     levelsGrid: $('levels-grid'),
     modalCalendar: $('modal-calendar'),
     calSummary: $('cal-summary'),
@@ -3255,18 +3256,60 @@
   }
 
   // ==================== MODALS: LEVEL PICKER, POKEDEX, STICKERS ====================
-  function renderLevelPicker() {
+  let levelPieceFilter = 'all';
+
+  function renderLevelPicker(filterOverride) {
     const world = getCurrentWorld();
     if (!world) return;
-    el.modalLevelsTitle.textContent = `${world.icon} ${world.title} · 选择关卡`;
+    if (filterOverride !== undefined) levelPieceFilter = filterOverride;
+
+    const hasPieceTags = world.puzzles.some((p) => !!p.matePiece);
+    if (!hasPieceTags) levelPieceFilter = 'all';
+
+    const solvedCount = world.puzzles.filter((p) => !!app.progress.solved[p.id]).length;
+    el.modalLevelsTitle.textContent = `${world.icon} ${world.title}（已完成 ${solvedCount}/${world.puzzles.length}）`;
+
+    const pieceMeta = {
+      q: { icon: '♕', label: '王后杀' },
+      r: { icon: '♖', label: '战车杀' },
+      b: { icon: '♗', label: '大象杀' },
+      n: { icon: '♘', label: '小马杀' },
+      p: { icon: '♙', label: '小兵杀' },
+      k: { icon: '♔', label: '国王闪/易位' },
+    };
+
+    if (el.levelsFilterBar) {
+      el.levelsFilterBar.classList.toggle('hidden', !hasPieceTags);
+      el.levelsFilterBar.innerHTML = '';
+      if (hasPieceTags) {
+        const tabs = [{ key: 'all', text: `👑 全部 (${world.puzzles.length})` }];
+        for (const k of ['q', 'r', 'b', 'n', 'p', 'k']) {
+          const cnt = world.puzzles.filter((p) => p.matePiece === k).length;
+          if (cnt > 0) tabs.push({ key: k, text: `${pieceMeta[k].icon} ${pieceMeta[k].label} (${cnt})` });
+        }
+        tabs.forEach((tab) => {
+          const btn = document.createElement('button');
+          btn.className = `level-filter-pill ${levelPieceFilter === tab.key ? 'active' : ''}`;
+          btn.textContent = tab.text;
+          btn.addEventListener('click', () => {
+            A.playSelect();
+            renderLevelPicker(tab.key);
+          });
+          el.levelsFilterBar.appendChild(btn);
+        });
+      }
+    }
+
     el.levelsGrid.innerHTML = '';
 
     world.puzzles.forEach((p, idx) => {
+      if (hasPieceTags && levelPieceFilter !== 'all' && p.matePiece !== levelPieceFilter) return;
       const done = !!app.progress.solved[p.id];
+      const tag = p.matePiece && pieceMeta[p.matePiece] ? pieceMeta[p.matePiece].icon : '';
       const tile = document.createElement('button');
       tile.className = `level-tile ${done ? 'done' : ''} ${idx === app.puzzleIdx ? 'current' : ''}`;
       tile.innerHTML = `
-        <div class="level-tile-num">${done ? '⭐' : '🔹'} 第 ${idx + 1} 关</div>
+        <div class="level-tile-num">${done ? '⭐' : '🔹'} 第 ${idx + 1} 关${tag ? ` <span class="level-piece-tag">${tag}</span>` : ''}</div>
         <div class="level-tile-name">${p.title}</div>
       `;
       tile.addEventListener('click', () => {

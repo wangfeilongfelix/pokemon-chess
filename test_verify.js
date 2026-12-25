@@ -15,7 +15,8 @@ function check(cond, msg) {
   if (!cond) errors.push(msg);
 }
 
-console.log('=== Verifying all 42 puzzles ===');
+const totalPuzzlesCount = WORLDS.reduce((s, w) => s + w.puzzles.length, 0);
+console.log(`=== Verifying all ${totalPuzzlesCount} puzzles ===`);
 
 for (const world of WORLDS) {
   console.log(`\nWorld [${world.id}]: ${world.title} (${world.puzzles.length} puzzles)`);
@@ -71,6 +72,9 @@ for (const world of WORLDS) {
       console.log(`  ✓ ${p.id} (${p.title}): saves ${p.dangerSq} via ${p.hintPiece}->${p.hintTarget}`);
     } else if (world.id === 'mate1') {
       check(!E.isInCheck(state.board, 'w'), `${p.id}: mate1 puzzle starts with white in check`);
+      if (p.matePiece) {
+        check(hintMove.piece.type === p.matePiece, `${p.id}: matePiece tag '${p.matePiece}' != moving piece '${hintMove.piece.type}'`);
+      }
       const isMate = E.isCheckmate(afterHint);
       check(isMate, `${p.id}: hint move ${p.hintPiece}->${p.hintTarget} is NOT checkmate! Black legal replies: ${E.generateLegalMoves(afterHint, 'b').map((m) => E.rcToSq(m.from.r, m.from.c) + '->' + E.rcToSq(m.to.r, m.to.c)).join(', ')}`);
 
