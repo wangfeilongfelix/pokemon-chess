@@ -1135,8 +1135,8 @@
         action: () => startEndgameDrill(app.endgameDrillId, app.endgameSetupIdx),
       },
       {
-        title: '⚔️ 温柔对战练手',
-        desc: '在温柔对战走满 5 步或赢 1 盘',
+        title: '⚔️ 大师挑战赛练手',
+        desc: '在大师挑战赛走满 5 步或赢 1 盘',
         cur: Math.min(daily.battleMoves, DAILY_TARGETS.battleMoves),
         target: DAILY_TARGETS.battleMoves,
         action: () => startBattle(app.battlePresetId),
@@ -1366,7 +1366,7 @@
     battleCard.innerHTML = `
       <div class="world-icon-box">⚔️</div>
       <div class="world-info">
-        <div class="world-title">小智 vs 竹兰 · 5档智能对战</div>
+        <div class="world-title">小智 vs 竹兰 · 大师挑战赛</div>
         <div class="world-sub">1星温柔启蒙 ➔ 5星冠军竹兰（宝宝和爸爸都能玩！）· 支持执白/执黑</div>
         <div class="world-progress-row">
           <span class="world-progress-pill">🏆 已胜利 ${app.progress.battleWins} 局</span>
@@ -2017,7 +2017,7 @@
         : `👀 正在回看【第 ${nextIdx} / ${maxIdx} 步】：${entry.label}。可以继续点「⏮️ 后退看」或点「⏩ 回到最新」继续下棋（不能悔棋哦）！`;
       setCoach(msg, '🔍 复盘回看中');
     } else {
-      setCoach(app.liveCoachText || '已经回到当前最新局面啦，轮到你走棋！', app.liveCoachTitle || '⚔️ 温柔精灵对战');
+      setCoach(app.liveCoachText || '已经回到当前最新局面啦，轮到你走棋！', app.liveCoachTitle || '⚔️ 大师挑战赛');
     }
   }
 
@@ -2032,7 +2032,7 @@
     app.overlayArrows = [];
     updateBattleReviewUI();
     renderBoard();
-    setCoach(app.liveCoachText || '回到当前最新局面啦！继续下棋吧！', app.liveCoachTitle || '⚔️ 温柔精灵对战');
+    setCoach(app.liveCoachText || '回到当前最新局面啦！继续下棋吧！', app.liveCoachTitle || '⚔️ 大师挑战赛');
   }
 
   function formatMoveLabel(move, plyNum) {
