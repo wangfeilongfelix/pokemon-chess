@@ -1,0 +1,19 @@
+{
+  "name": "小智的宝可梦象棋乐园",
+  "short_name": "精灵象棋",
+  "description": "小智 vs 竹兰 3D 宝可梦国际象棋启蒙乐园（支持完全离线游玩）",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#fff8e7",
+  "theme_color": "#ffb703",
+  "icons": [
+    {
+      "src": "assets/w_q.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

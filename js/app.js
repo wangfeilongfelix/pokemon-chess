@@ -308,6 +308,7 @@
     btnFsExit: $('btn-fs-exit'),
     fsToast: $('fs-toast'),
     btnParent: $('btn-parent'),
+    offlineBadge: $('offline-badge'),
 
     viewHome: $('view-home'),
     viewPlay: $('view-play'),
@@ -3606,5 +3607,62 @@
     requestAnimationFrame(tick);
   }
 
+  function initOfflinePWA() {
+    if (!('serviceWorker' in navigator)) return;
+    const badge = el.offlineBadge;
+    const setBadge = (text, ready = false) => {
+      if (!badge) return;
+      badge.textContent = text;
+      badge.classList.remove('hidden');
+      badge.classList.toggle('ready', ready);
+    };
+
+    setBadge('⏳ 正在下载离线资源包（约 12MB）...', false);
+
+    navigator.serviceWorker.addEventListener('message', (ev) => {
+      const msg = ev.data || {};
+      if (msg.type === 'CACHE_PROGRESS') {
+        const pct = Math.min(99, Math.round((msg.done / Math.max(1, msg.total)) * 100));
+        setBadge(`⏳ 正在下载离线包 ${pct}%（${msg.done}/${msg.total}）`, false);
+      } else if (msg.type === 'CACHE_READY') {
+        setBadge(`✈️ 离线包已就绪（断网/飞机上都能玩 · ${msg.done}/${msg.total}）`, true);
+      }
+    });
+
+    if (badge) {
+      badge.addEventListener('click', () => {
+        A.playSelect();
+        const ctrl = navigator.serviceWorker.controller;
+        if (ctrl) {
+          setBadge('🔄 正在检查离线缓存完整性...', false);
+          ctrl.postMessage({ type: 'CHECK_CACHE' });
+        }
+      });
+    }
+
+    navigator.serviceWorker.register('./sw.js?v=48').then((reg) => {
+      const checkReady = () => {
+        const target = reg.active || navigator.serviceWorker.controller;
+        if (target) {
+          target.postMessage({ type: 'CHECK_CACHE' });
+        }
+      };
+      if (reg.active) {
+        checkReady();
+      } else if (reg.installing || reg.waiting) {
+        const sw = reg.installing || reg.waiting;
+        sw.addEventListener('statechange', () => {
+          if (sw.state === 'activated') checkReady();
+        });
+      }
+      navigator.serviceWorker.ready.then((r) => {
+        if (r && r.active) r.active.postMessage({ type: 'CHECK_CACHE' });
+      });
+    }).catch(() => {
+      if (badge) badge.classList.add('hidden');
+    });
+  }
+
   init();
+  initOfflinePWA();
 })();
