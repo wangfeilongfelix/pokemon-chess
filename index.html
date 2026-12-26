@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-title" content="精灵象棋" />
   <title>小智的宝可梦象棋乐园</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%23FFE066' stroke='%235C3D00' stroke-width='6'/%3E%3Ccircle cx='35' cy='46' r='6' fill='%23222'/%3E%3Ccircle cx='65' cy='46' r='6' fill='%23222'/%3E%3Ccircle cx='25' cy='60' r='8' fill='%23FF595E'/%3E%3Ccircle cx='75' cy='60' r='8' fill='%23FF595E'/%3E%3Cpath d='M40 62 Q50 72 60 62' fill='none' stroke='%235C3D00' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="styles.css?v=40" />
+  <link rel="stylesheet" href="styles.css?v=46" />
 </head>
 <body>
   <canvas id="confetti-canvas" class="confetti-canvas"></canvas>
@@ -44,9 +44,21 @@
         <span class="pill-label" id="star-count">0</span>
       </button>
       <button id="btn-sound" class="icon-pill icon-only" aria-label="声音开关" title="声音与宝可梦叫声开关">🔊</button>
+      <button id="btn-fullscreen" class="icon-pill pill-fullscreen" aria-label="全屏开关" title="一键全屏沉浸大棋盘（再点或按 Esc 退出）">
+        <span class="pill-icon" id="fs-icon">⛶</span>
+        <span class="pill-label" id="fs-label">全屏</span>
+      </button>
       <button id="btn-parent" class="icon-pill icon-only" aria-label="家长指南" title="家长小贴士">👨‍👩‍👧</button>
     </div>
   </header>
+
+  <!-- Floating Compact Controls shown in Fullscreen Play Mode -->
+  <div id="fs-floating-bar" class="fs-floating-bar hidden" role="toolbar" aria-label="全屏快捷控制">
+    <button id="btn-fs-home" class="fs-mini-btn" title="返回主页">🏠 主页</button>
+    <button id="btn-fs-sound" class="fs-mini-btn fs-mini-icon" aria-label="声音开关" title="声音开关">🔊</button>
+    <button id="btn-fs-exit" class="fs-mini-btn fs-mini-exit" title="退出全屏（或按 Esc）">✕ 退出全屏</button>
+  </div>
+  <div id="fs-toast" class="fs-toast hidden" role="status" aria-live="polite"></div>
 
   <!-- ==================== HOME VIEW ==================== -->
   <main id="view-home" class="view view-home">
@@ -110,6 +122,7 @@
             <button class="view-mode-btn" data-board-mode="top3d" title="高空俯视 3D 视角（数格子更轻松）">📐 高空</button>
             <button class="view-mode-btn" data-board-mode="2d" title="经典 2D 平面棋盘">🗺️ 2D</button>
             <button id="btn-reset-cam" class="view-mode-btn view-reset-btn hidden" title="一键摆正 3D 视角">↺ 摆正</button>
+            <button id="btn-board-fullscreen" class="view-mode-btn view-fs-btn" title="一键全屏沉浸大棋盘（再点或按 Esc 退出）">⛶ 全屏</button>
           </div>
         </div>
         <div class="board-frame mode-3d" id="board-frame">
@@ -442,6 +455,6 @@
   <script src="js/ai.js?v=31"></script>
   <script src="js/world3d.js?v=38"></script>
   <script src="js/board3d.js?v=37"></script>
-  <script src="js/app.js?v=40"></script>
+  <script src="js/app.js?v=46"></script>
 </body>
 </html>

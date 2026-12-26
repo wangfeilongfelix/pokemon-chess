@@ -54,6 +54,9 @@
     scene3d: 'focus', // 'focus' | 'meadow' | 'snow' | 'rain' | 'beach' | 'prairie'
     weather3d: 'sunny', // 'sunny' | 'wind' | 'rain' | 'snow'
     board3DReady: false,
+    isFullscreen: false,
+    usedNativeFullscreen: false,
+    fsIosTipShown: false,
     progress: loadProgress(),
 
     // Puzzle state
@@ -295,6 +298,15 @@
     btnStickers: $('btn-stickers'),
     starCount: $('star-count'),
     btnSound: $('btn-sound'),
+    btnFullscreen: $('btn-fullscreen'),
+    fsIcon: $('fs-icon'),
+    fsLabel: $('fs-label'),
+    btnBoardFullscreen: $('btn-board-fullscreen'),
+    fsFloatingBar: $('fs-floating-bar'),
+    btnFsHome: $('btn-fs-home'),
+    btnFsSound: $('btn-fs-sound'),
+    btnFsExit: $('btn-fs-exit'),
+    fsToast: $('fs-toast'),
     btnParent: $('btn-parent'),
 
     viewHome: $('view-home'),
@@ -574,6 +586,52 @@
     el.btnSound.addEventListener('click', () => {
       A.toggleSound();
       updateTopBar();
+    });
+
+    const onToggleFs = () => {
+      A.playSelect();
+      toggleFullscreen();
+    };
+    if (el.btnFullscreen) el.btnFullscreen.addEventListener('click', onToggleFs);
+    if (el.btnBoardFullscreen) el.btnBoardFullscreen.addEventListener('click', onToggleFs);
+    if (el.btnFsExit) {
+      el.btnFsExit.addEventListener('click', () => {
+        A.playSelect();
+        exitFullscreen();
+      });
+    }
+    if (el.btnFsHome) {
+      el.btnFsHome.addEventListener('click', () => {
+        el.btnHome.click();
+      });
+    }
+    if (el.btnFsSound) {
+      el.btnFsSound.addEventListener('click', () => {
+        A.toggleSound();
+        updateTopBar();
+      });
+    }
+
+    const onNativeFsChange = () => {
+      const nativeActive = !!getNativeFullscreenEl();
+      if (!nativeActive && app.isFullscreen && app.usedNativeFullscreen) {
+        app.isFullscreen = false;
+        app.usedNativeFullscreen = false;
+        syncFullscreenUI();
+        scheduleBoardResize();
+      } else if (nativeActive && !app.isFullscreen) {
+        app.isFullscreen = true;
+        app.usedNativeFullscreen = true;
+        syncFullscreenUI();
+        scheduleBoardResize();
+      }
+    };
+    document.addEventListener('fullscreenchange', onNativeFsChange);
+    document.addEventListener('webkitfullscreenchange', onNativeFsChange);
+    window.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && app.isFullscreen && !getNativeFullscreenEl()) {
+        exitFullscreen();
+      }
     });
 
     el.btnPokedex.addEventListener('click', () => {
@@ -890,6 +948,92 @@
     window.addEventListener('pointercancel', onWindowPointerCancel);
   }
 
+  let fsToastTimer = null;
+
+  function getNativeFullscreenEl() {
+    return document.fullscreenElement || document.webkitFullscreenElement || null;
+  }
+
+  function showFsToast(msg, ms = 3800) {
+    if (!el.fsToast) return;
+    el.fsToast.textContent = msg;
+    el.fsToast.classList.remove('hidden');
+    if (fsToastTimer) clearTimeout(fsToastTimer);
+    fsToastTimer = setTimeout(() => {
+      el.fsToast.classList.add('hidden');
+    }, ms);
+  }
+
+  function scheduleBoardResize() {
+    const doResize = () => {
+      if (B3D && app.board3DReady && is3DMode()) B3D.resize();
+    };
+    requestAnimationFrame(doResize);
+    setTimeout(doResize, 120);
+    setTimeout(doResize, 320);
+  }
+
+  function syncFullscreenUI() {
+    const fs = !!app.isFullscreen;
+    document.body.classList.toggle('is-fullscreen', fs);
+    document.body.classList.toggle('in-play-view', app.view !== 'home');
+    if (el.btnFullscreen) el.btnFullscreen.classList.toggle('active', fs);
+    if (el.fsIcon) el.fsIcon.textContent = fs ? '✕' : '⛶';
+    if (el.fsLabel) el.fsLabel.textContent = fs ? '退出全屏' : '全屏';
+    if (el.btnBoardFullscreen) {
+      el.btnBoardFullscreen.classList.toggle('active', fs);
+      el.btnBoardFullscreen.textContent = fs ? '✕ 退出全屏' : '⛶ 全屏';
+    }
+    if (el.fsFloatingBar) {
+      el.fsFloatingBar.classList.toggle('hidden', !(fs && app.view !== 'home'));
+    }
+  }
+
+  function enterFullscreen() {
+    app.isFullscreen = true;
+    app.usedNativeFullscreen = false;
+    const rootEl = document.documentElement;
+    const req = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+    if (typeof req === 'function' && !getNativeFullscreenEl()) {
+      try {
+        const res = req.call(rootEl);
+        app.usedNativeFullscreen = true;
+        if (res && typeof res.catch === 'function') {
+          res.catch(() => {
+            app.usedNativeFullscreen = false;
+          });
+        }
+      } catch (_) {
+        app.usedNativeFullscreen = false;
+      }
+    } else if (!app.fsIosTipShown && !window.navigator.standalone && /iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+      app.fsIosTipShown = true;
+      showFsToast('✨ 已开启沉浸大棋盘！点 Safari 分享 ➔「添加到主屏幕」还能隐藏地址栏真全屏');
+    }
+    syncFullscreenUI();
+    try { window.scrollTo(0, 0); } catch (_) {}
+    scheduleBoardResize();
+  }
+
+  function exitFullscreen() {
+    app.isFullscreen = false;
+    app.usedNativeFullscreen = false;
+    const exitFn = document.exitFullscreen || document.webkitExitFullscreen;
+    if (getNativeFullscreenEl() && typeof exitFn === 'function') {
+      try {
+        const res = exitFn.call(document);
+        if (res && typeof res.catch === 'function') res.catch(() => {});
+      } catch (_) {}
+    }
+    syncFullscreenUI();
+    scheduleBoardResize();
+  }
+
+  function toggleFullscreen() {
+    if (app.isFullscreen) exitFullscreen();
+    else enterFullscreen();
+  }
+
   function updateTopBar() {
     el.starCount.textContent = String(getTotalStars());
     el.topStreakLabel.textContent = `连签 ${getStreakDays()} 天`;
@@ -903,8 +1047,11 @@
     document.querySelectorAll('.theme-mode-btn[data-piece-theme]').forEach((btn) => {
       btn.classList.toggle('active', btn.getAttribute('data-piece-theme') === app.theme);
     });
-    el.btnSound.classList.toggle('muted', !A.isSoundEnabled());
+    const muted = !A.isSoundEnabled();
+    el.btnSound.classList.toggle('muted', muted);
+    if (el.btnFsSound) el.btnFsSound.classList.toggle('muted', muted);
     el.btnHome.classList.toggle('hidden', app.view === 'home');
+    syncFullscreenUI();
   }
 
   function showView(name) {
@@ -919,6 +1066,9 @@
       if (el.coachAvatar) el.coachAvatar.innerHTML = P.getPieceSVG('w', 'q', 'pokemon');
     }
     app.view = name;
+    syncFullscreenUI();
+    try { window.scrollTo(0, 0); } catch (_) {}
+    scheduleBoardResize();
     el.viewHome.classList.toggle('hidden', name !== 'home');
     el.viewPlay.classList.toggle('hidden', name === 'home');
     el.puzzleNav.classList.toggle('hidden', name !== 'puzzle');
